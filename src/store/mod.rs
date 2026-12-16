@@ -8,10 +8,10 @@ mod coverage;
 mod exporter;
 mod guard;
 mod history;
-mod purge;
-mod query;
+pub mod purge;
+pub mod query;
 mod repair;
-mod retention;
+pub mod retention;
 mod series;
 mod summaries;
 
