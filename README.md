@@ -92,4 +92,4 @@ Patisflow is licensed under the **[GNU Affero General Public License v3.0 only](
 
 The license does not grant trademark rights. The name "Patisflow" and the Patisflow logo are reserved; a fork that you distribute must use a different name. See [TRADEMARKS.md](TRADEMARKS.md). Third-party licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-sFlow® is a registered trademark of InMon Corp. VyOS is a trademark of its respective owner. DuckDB is a trademark of the DuckDB Foundation. Patisflow is not affiliated with, sponsored by or endorsed by any of them.
+VyOS is a trademark of its respective owner. DuckDB is a trademark of the DuckDB Foundation. Patisflow is not affiliated with, sponsored by or endorsed by any of them.

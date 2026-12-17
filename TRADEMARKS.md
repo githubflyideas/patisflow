@@ -22,4 +22,4 @@ Unmodified copies of an official release may keep the name and logo.
 
 ## Other names
 
-The names "vyos-sflow" and "Traffic66" are reserved by the same copyright holder; see the [vyos-sflow trademarks notice](https://github.com/githubflyideas/vyos-sflow/blob/main/TRADEMARKS.md). sFlow® is a registered trademark of InMon Corp. VyOS is a trademark of its respective owner. DuckDB is a trademark of the DuckDB Foundation. Patisflow is not affiliated with, sponsored by or endorsed by any of them.
+The names "vyos-sflow" and "Traffic66" are reserved by the same copyright holder; see the [vyos-sflow trademarks notice](https://github.com/githubflyideas/vyos-sflow/blob/main/TRADEMARKS.md). VyOS is a trademark of its respective owner. DuckDB is a trademark of the DuckDB Foundation. Patisflow is not affiliated with, sponsored by or endorsed by any of them.
