@@ -38,7 +38,6 @@ pub const COMMIT: &str = "unknown";
 const USAGE: &str = "vyos-sflow — Linux sFlow analytics with embedded DuckDB
 Usage:
   vyos-sflow [serve] [flags]   receive sFlow and serve local analytics
-  vyos-sflow tui [flags]       connect the terminal UI
   vyos-sflow passwd [flags]    set a persisted account password
   vyos-sflow version
 
@@ -89,7 +88,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
             Ok(())
         }
         "serve" => serve(&args),
-        "tui" => Err("the terminal UI is not in this build yet".into()),
+        "tui" => Err("the terminal UI is not part of this build".into()),
         "passwd" => passwd(&args),
         _ => Err(format!("unknown command {}; use 'vyos-sflow help'", goquote::q(&command))),
     }
