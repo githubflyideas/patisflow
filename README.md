@@ -7,6 +7,9 @@
 **A Rust port of vyos-sflow 1.3.6: local sFlow collection and traffic analysis for VyOS and Linux.**
 
 > [!IMPORTANT]
+> **Patisflow is an experimental build. It is not recommended for production use.**
+> It passes the vyos-sflow 1.3.6 test suite, but it has not been run on real routers for any length of time.
+>
 > **Patisflow is frozen at vyos-sflow 1.3.6 behaviour. It receives no updates and takes no feature requests.**
 > Issues asking for new features will be closed. For the maintained version, with newer features and fixes, use **[vyos-sflow](https://github.com/githubflyideas/vyos-sflow)**.
 
