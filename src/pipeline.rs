@@ -347,7 +347,12 @@ impl Pipeline {
                     if self.inner.lock().unwrap().batch.len() > 50000 {
                         self.flush_rows();
                     }
-                    continue;
+                    // Go's select takes a due ticker even while records keep
+                    // arriving; fall through to the timers rather than letting
+                    // the batch grow to 50,000 rows under steady load.
+                    if Instant::now() < next {
+                        continue;
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {}
