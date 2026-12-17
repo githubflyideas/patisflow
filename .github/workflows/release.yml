@@ -1,6 +1,6 @@
 # Publishing a GitHub Release builds the Linux amd64 release files with
 # scripts/release.sh and attaches them to that release:
-#   patiflow-VERSION-linux-amd64.tar.gz, .run, .cdx.json and SHA256SUMS
+#   patisflow-VERSION-linux-amd64.tar.gz, .run, .cdx.json and SHA256SUMS
 # (the same files the Go version's releases carry). VERSION comes from
 # src/main.rs; the release tag must be vVERSION or vVERSION-something,
 # for example v1.3.6-rs1. Create the tag on the branch that holds this file.

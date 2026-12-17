@@ -373,7 +373,7 @@ function firstText() {
 // paragraphs, lists, tables, fenced code, images, links, **bold**, `code`
 // and <a id> anchors. Everything is escaped first and only these tags are
 // made, so nothing in the text can run or load anything else.
-const GH = 'https://github.com/githubflyideas/patiflow/blob/main/';
+const GH = 'https://github.com/githubflyideas/patisflow/blob/main/';
 let helpLang = null;  // a language picked on the page; else the UI language
 const mdSlug = (s, seen) => {
   let b = s.toLowerCase().replace(/<[^>]*>/g, '').replace(/[^\p{L}\p{N}\s_-]/gu, '').trim().replace(/\s/g, '-'), k = b, n = 0;
@@ -766,7 +766,7 @@ async function render(push) {
   writeHash(push);
   const navV = state.v;
   $('#title').textContent = t('nav.' + navV);  // the detail view refines it
-  document.title = t('nav.' + state.v) + ' · Patiflow';
+  document.title = t('nav.' + state.v) + ' · Patisflow';
   document.querySelectorAll('#nav button').forEach(b => b.dataset.v === navV ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   renderRange();
   if (seq !== loadSeq) return;

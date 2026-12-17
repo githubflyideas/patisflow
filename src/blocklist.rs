@@ -176,7 +176,7 @@ impl Blocklist {
     fn save(&self) -> Result<(), String> {
         let Some(p) = &self.path else { return Ok(()) };
         let mut sb = String::new();
-        sb.push_str("# Sources whose datagrams patiflow drops on arrival.\n");
+        sb.push_str("# Sources whose datagrams patisflow drops on arrival.\n");
         sb.push_str("# One address per line, then the time it was blocked, the datagrams\n");
         sb.push_str("# dropped from it so far, and an optional note.\n");
         sb.push_str("# A blocked sender can change address, and a UDP source address can be\n");

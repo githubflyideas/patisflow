@@ -1,4 +1,4 @@
-# Patiflow operator manual
+# Patisflow operator manual
 
 ## First use
 
@@ -19,7 +19,7 @@ The default UDP listener is `0.0.0.0:6343`. Configure the exporter to send sFlow
 
 ## Terminal view
 
-Patiflow has no terminal view. Use the web page, through an SSH tunnel if the Web UI listens on `127.0.0.1` only.
+Patisflow has no terminal view. Use the web page, through an SSH tunnel if the Web UI listens on `127.0.0.1` only.
 
 ## Clear history
 
@@ -27,14 +27,14 @@ Administrators can clear all historical flow records and summaries through the c
 
 ## Data and accounts
 
-For the README foreground command, history and accounts are in `./vyso_sflow_data` relative to the directory where you launch the process. Keep that directory when restarting or replacing the executable. An installed service uses `/config/patiflow/data` by default. History expires automatically after 48 hours; the service removes what has expired once an hour. Stop the service before backing up the entire directory, including account files and Parquet data. Keep backups private.
+For the README foreground command, history and accounts are in `./vyso_sflow_data` relative to the directory where you launch the process. Keep that directory when restarting or replacing the executable. An installed service uses `/config/patisflow/data` by default. History expires automatically after 48 hours; the service removes what has expired once an hour. Stop the service before backing up the entire directory, including account files and Parquet data. Keep backups private.
 
 ## Audit trail
 
 Signing in and out, failed sign-ins and lock-outs (five failures from one address lock it out for a minute), password changes and resets, accounts created and deleted, and deleted data each write one line to the service log, starting with `audit:` and naming the account it concerns, who did it (`by`, `local` for the terminal view on this machine) and the address it came from. Passwords never appear in it. For an installed service:
 
 ```sh
-sudo journalctl -u patiflow.service --no-pager | grep audit:
+sudo journalctl -u patisflow.service --no-pager | grep audit:
 ```
 
 The journal keeps these lines as long as the system's journal settings keep its logs; keep them longer by forwarding the journal to your log server.
@@ -46,8 +46,8 @@ The installer refuses nonempty existing data directories. Follow the installatio
 Healthy HTTP alone does not prove samples are arriving. Check Sources, exporter destination and firewall rules when charts remain empty. For direct execution, inspect output in the running terminal. For an installed service, check status and logs:
 
 ```sh
-sudo systemctl status patiflow.service
-sudo journalctl -u patiflow.service -n 50 --no-pager
+sudo systemctl status patisflow.service
+sudo journalctl -u patisflow.service -n 50 --no-pager
 ```
 
 For direct execution the Web UI listens on `127.0.0.1:8066` unless an address is chosen at the prompt or with `-addr`; the sFlow UDP listener uses all interfaces. The installed service uses the addresses in its `service.env` (all interfaces in the shipped template). Restrict management access to a private network; HTTP is unencrypted and TLS is optional. Over TLS the dashboard asks browsers to keep using HTTPS for a year (HSTS); a browser ignores that while it has not accepted the certificate. See the installation guide for configuration and the validation document for compatibility limits.

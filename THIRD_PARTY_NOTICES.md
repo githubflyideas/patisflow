@@ -1,6 +1,6 @@
 # Third-party notices
 
-Patiflow's release binary is statically linked and includes the Rust crates listed below, the DuckDB database engine (bundled by the `duckdb`/`libduckdb-sys` crates, MIT licence), and, through the static build, the GNU C library (LGPL-2.1-or-later with linking exceptions) and the GNU C++ runtime libstdc++ (GPL-3.0 with the GCC Runtime Library Exception).
+Patisflow's release binary is statically linked and includes the Rust crates listed below, the DuckDB database engine (bundled by the `duckdb`/`libduckdb-sys` crates, MIT licence), and, through the static build, the GNU C library (LGPL-2.1-or-later with linking exceptions) and the GNU C++ runtime libstdc++ (GPL-3.0 with the GCC Runtime Library Exception).
 
 This file is generated from `cargo metadata` (normal dependencies for x86_64-unknown-linux-gnu). Each crate's own licence files follow the list.
 
