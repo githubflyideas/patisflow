@@ -1,0 +1,83 @@
+# Publishing a GitHub Release builds the Linux amd64 release files with
+# scripts/release.sh and attaches them to that release:
+#   vyos-sflow-VERSION-linux-amd64.tar.gz, .run, .cdx.json and SHA256SUMS
+# (the same files the Go version's releases carry). VERSION comes from
+# src/main.rs; the release tag must be vVERSION or vVERSION-something,
+# for example v1.3.6-rs1. Create the tag on the branch that holds this file.
+#
+# A pull request that changes this file or the release script builds the
+# same files without publishing anything, so a broken release shows up there.
+name: release
+
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release.sh
+      - scripts/build-self-installer.sh
+      - packaging/**
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release tag matches the source version
+        if: github.event_name == 'release'
+        run: |
+          v=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";/\1/p' src/main.rs)
+          case "$TAG" in
+            "v$v"|"v$v"-*) echo "tag $TAG, version $v" ;;
+            *) echo "::error::Release tag $TAG does not match version $v in src/main.rs. Use v$v or v$v-something, for example v$v-rs1."; exit 1 ;;
+          esac
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --target x86_64-unknown-linux-gnu
+          rustup default 1.97.0
+          rustc --version
+
+      - name: SBOM tool
+        run: cargo install cargo-cyclonedx --version 0.5.10 --locked
+
+      - name: Build the release files
+        run: bash scripts/release.sh
+
+      - name: Check the files
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          ls -l *.tar.gz *.run *.cdx.json SHA256SUMS
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            dist/*.tar.gz dist/*.run dist/*.cdx.json dist/SHA256SUMS
+
+      - name: Keep the files from a pull request build
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: |
+            dist/*.tar.gz
+            dist/*.run
+            dist/*.cdx.json
+            dist/SHA256SUMS
+          retention-days: 7
