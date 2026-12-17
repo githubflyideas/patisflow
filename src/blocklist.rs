@@ -1,6 +1,5 @@
 //! Exporter addresses whose datagrams are dropped on arrival (blocked.txt).
 
-use crate::logf;
 use crate::timefmt;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -62,7 +61,7 @@ pub fn blockable(a: IpAddr) -> Result<(), String> {
 
 impl Blocklist {
     /// Reads the list from dir. A missing file is what a fresh install has;
-    /// an unusable line is logged and skipped.
+    /// an unusable line is skipped.
     pub fn new(dir: &str) -> std::io::Result<Blocklist> {
         let path = if dir.is_empty() { None } else { Some(Path::new(dir).join(BLOCK_FILE)) };
         let b = Blocklist { m: RwLock::new(HashMap::new()), path, dirty: AtomicBool::new(false) };
@@ -82,10 +81,7 @@ impl Blocklist {
                 let f: Vec<&str> = line.split_whitespace().collect();
                 let a = match crate::netaddr::parse_addr(f[0]) {
                     Some(a) if blockable(unmap(a)).is_ok() => unmap(a),
-                    _ => {
-                        logf!("collector: blocklist: ignoring unusable line {} in {}", crate::goquote::quote(line), p.display());
-                        continue;
-                    }
+                    _ => continue,
                 };
                 let mut e = Block { addr: a, address: crate::netaddr::fmt(a), note: String::new(), since: timefmt::zero(), dropped: 0 };
                 let mut rest = &f[1..];

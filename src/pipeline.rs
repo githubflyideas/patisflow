@@ -12,9 +12,9 @@ use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, Hasher};
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const DEDUP_WINDOW: i64 = 8 * tm::MIN;
@@ -28,13 +28,6 @@ const MAX_SETTLE: i64 = 2 * tm::MIN;
 struct Queued {
     records: Vec<Record>,
     epoch: u64,
-    seq: u64,
-}
-
-#[derive(Clone, Copy)]
-struct DedupOrigin {
-    hash: u32,
-    exporter: Option<IpAddr>,
 }
 
 #[derive(Hash)]
@@ -62,15 +55,9 @@ struct Inner {
     r_ts: TSMap,
     r_host: HostMap,
     r_dim: DimMap,
-    dedup: HashMap<i64, HashMap<u64, DedupOrigin>>,
+    dedup: HashMap<i64, HashMap<u64, u32>>,
     newest: i64,
     exp_str: HashMap<IpAddr, String>,
-}
-
-#[derive(Default)]
-struct Gate {
-    purging: HashMap<String, i64>,
-    cutoffs: HashMap<String, u64>,
 }
 
 #[derive(Default)]
@@ -87,14 +74,10 @@ pub struct Pipeline {
     epoch: AtomicU64,
     io: Mutex<()>,
     queue: Mutex<bool>, // stopping
-    gate: Mutex<Gate>,
-    gate_rw: RwLock<()>,
-    admit_seq: AtomicU64,
     inner: Mutex<Inner>,
     delays: Mutex<DelayHist>,
     seed: RandomState,
     last_err: Mutex<String>,
-    last_err_at: AtomicI64,
     done: Mutex<bool>,
 
     pub records: AtomicU64,
@@ -183,14 +166,10 @@ impl Pipeline {
             epoch: AtomicU64::new(0),
             io: Mutex::new(()),
             queue: Mutex::new(false),
-            gate: Mutex::new(Gate::default()),
-            gate_rw: RwLock::new(()),
-            admit_seq: AtomicU64::new(0),
             inner: Mutex::new(Inner::default()),
             delays: Mutex::new(DelayHist::default()),
             seed: RandomState::new(),
             last_err: Mutex::new(String::new()),
-            last_err_at: AtomicI64::new(0),
             done: Mutex::new(false),
             records: AtomicU64::new(0),
             implausible: AtomicU64::new(0),
@@ -208,31 +187,6 @@ impl Pipeline {
         &self.st
     }
 
-    pub fn begin_exporter_purge(&self, exporter: &str) {
-        let _w = self.gate_rw.write().unwrap();
-        let mut g = self.gate.lock().unwrap();
-        *g.purging.entry(exporter.to_string()).or_insert(0) += 1;
-        g.cutoffs.insert(exporter.to_string(), self.admit_seq.load(Ordering::SeqCst));
-    }
-
-    pub fn end_exporter_purge(&self, exporter: &str) {
-        let mut g = self.gate.lock().unwrap();
-        match g.purging.get_mut(exporter) {
-            Some(n) if *n > 1 => *n -= 1,
-            _ => {
-                g.purging.remove(exporter);
-            }
-        }
-    }
-
-    fn admit_records(&self, recs: Vec<Record>) -> Vec<Record> {
-        let g = self.gate.lock().unwrap();
-        if g.purging.is_empty() {
-            return recs;
-        }
-        recs.into_iter().filter(|r| g.purging.get(&exporter_key(r.exporter)).copied().unwrap_or(0) == 0).collect()
-    }
-
     pub fn submit_records(&self, recs: Vec<Record>) {
         if recs.is_empty() {
             return;
@@ -242,13 +196,8 @@ impl Pipeline {
             self.dropped.fetch_add(recs.len() as u64, Ordering::Relaxed);
             return;
         }
-        let seq = self.admit_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        let recs = self.admit_records(recs);
-        if recs.is_empty() {
-            return;
-        }
         let n = recs.len() as u64;
-        match self.tx.try_send(Queued { records: recs, epoch: self.epoch.load(Ordering::SeqCst), seq }) {
+        match self.tx.try_send(Queued { records: recs, epoch: self.epoch.load(Ordering::SeqCst) }) {
             Ok(()) => {}
             Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
                 self.dropped.fetch_add(n, Ordering::Relaxed);
@@ -265,16 +214,11 @@ impl Pipeline {
             self.dropped_counters.fetch_add(c.len() as u64, Ordering::Relaxed);
             return;
         }
-        let g = self.gate.lock().unwrap();
-        let kept = c.iter().filter(|x| g.purging.get(&exporter_key(x.exporter)).copied().unwrap_or(0) == 0).count();
-        drop(g);
-        self.counter_samples.fetch_add(kept as u64, Ordering::Relaxed);
+        self.counter_samples.fetch_add(c.len() as u64, Ordering::Relaxed);
     }
 
     /// Processes records synchronously.
     pub fn ingest(&self, recs: Vec<Record>) {
-        let _r = self.gate_rw.read().unwrap();
-        let recs = self.admit_records(recs);
         let mut inner = self.inner.lock().unwrap();
         for r in &recs {
             self.process(&mut inner, r);
@@ -282,35 +226,12 @@ impl Pipeline {
     }
 
     fn ingest_queued(&self, q: Queued) {
-        let _r = self.gate_rw.read().unwrap();
+        let mut inner = self.inner.lock().unwrap();
         if q.epoch != self.epoch.load(Ordering::SeqCst) {
             return;
         }
-        let kept: Vec<Record> = {
-            let g = self.gate.lock().unwrap();
-            if g.cutoffs.is_empty() && g.purging.is_empty() {
-                q.records
-            } else {
-                q.records
-                    .into_iter()
-                    .filter(|r| {
-                        let key = exporter_key(r.exporter);
-                        if g.purging.get(&key).copied().unwrap_or(0) > 0 {
-                            return false;
-                        }
-                        if let Some(c) = g.cutoffs.get(&key) {
-                            if q.seq <= *c {
-                                return false;
-                            }
-                        }
-                        true
-                    })
-                    .collect()
-            }
-        };
-        let mut inner = self.inner.lock().unwrap();
-        self.note_delay(&kept, tm::now());
-        for r in &kept {
+        self.note_delay(&q.records, tm::now());
+        for r in &q.records {
             self.process(&mut inner, r);
         }
     }
@@ -323,7 +244,6 @@ impl Pipeline {
         let mut next_roll = start + Duration::from_secs(60);
         let mut next_seal = start + Duration::from_secs(300);
         let mut next_retain = start + Duration::from_secs(3600);
-        let mut last_retain: i64 = 0;
         loop {
             if stop.load(Ordering::SeqCst) {
                 *self.queue.lock().unwrap() = true;
@@ -368,15 +288,8 @@ impl Pipeline {
                 while next_roll <= now {
                     next_roll += Duration::from_secs(60);
                 }
-                let wall = tm::now();
                 self.flush_rollups();
                 self.update_settle();
-                if wall - last_retain >= 10 * tm::MIN && self.st.disk_critical() {
-                    last_retain = wall;
-                    if let Err(e) = self.st.retain(wall) {
-                        self.fail(&e);
-                    }
-                }
             }
             if now >= next_seal {
                 while next_seal <= now {
@@ -391,9 +304,7 @@ impl Pipeline {
                 while next_retain <= now {
                     next_retain += Duration::from_secs(3600);
                 }
-                let wall = tm::now();
-                last_retain = wall;
-                if let Err(e) = self.st.retain(wall) {
+                if let Err(e) = self.st.retain(tm::now()) {
                     self.fail(&e);
                 }
             }
@@ -407,14 +318,7 @@ impl Pipeline {
     fn fail(&self, e: &str) {
         self.write_errs.fetch_add(1, Ordering::Relaxed);
         *self.last_err.lock().unwrap() = e.to_string();
-        self.last_err_at.store(crate::timefmt::unix_nano(std::time::SystemTime::now()) as i64, Ordering::Relaxed);
         logf!("pipeline: {}", e);
-    }
-
-    /// Whether a write failed at or after t (unix nanoseconds).
-    pub fn failed_since_nanos(&self, t: i64) -> bool {
-        let at = self.last_err_at.load(Ordering::Relaxed);
-        at != 0 && at >= t
     }
 
     pub fn last_error(&self) -> String {
@@ -605,26 +509,26 @@ impl Pipeline {
                     }
                     return false;
                 }
-                m.insert(kh, DedupOrigin { hash: oh, exporter: o.exporter.map(unmap) });
+                m.insert(kh, oh);
                 false
             }
-            Some(prev) => prev.hash != oh,
+            Some(prev) => *prev != oh,
         }
     }
 
     fn rollup(inner: &mut Inner, r: &Row) {
         let c = Counters { bytes: r.bytes, wire: r.wire, pkts: r.pkts, flows: r.flows as u64 };
-        inner.r_ts.entry(TSKey { ts: tm::trunc(r.ts, tm::MIN), app: r.app.clone(), exporter: r.exporter.clone() }).or_default().add(&c);
-        let bucket = tm::trunc(r.ts, store::SUMMARY_BUCKET);
+        inner.r_ts.entry(TSKey { ts: tm::trunc(r.ts, tm::MIN), app: r.app.clone() }).or_default().add(&c);
+        let hour = tm::trunc(r.ts, tm::HOUR);
         for hk in [
-            HostKey { ts: bucket, ip: r.client.clone(), role: 1, internal: r.cli_int, exporter: r.exporter.clone() },
-            HostKey { ts: bucket, ip: r.server.clone(), role: 2, internal: r.srv_int, exporter: r.exporter.clone() },
+            HostKey { ts: hour, ip: r.client.clone(), role: 1, internal: r.cli_int },
+            HostKey { ts: hour, ip: r.server.clone(), role: 2, internal: r.srv_int },
         ] {
             inner.r_host.entry(hk).or_default().add(&c);
         }
         for dk in [
-            DimKey { ts: bucket, dim: "app".into(), val: r.app.clone(), exporter: r.exporter.clone() },
-            DimKey { ts: bucket, dim: "proto".into(), val: r.proto.to_string(), exporter: r.exporter.clone() },
+            DimKey { ts: hour, dim: "app".into(), val: r.app.clone() },
+            DimKey { ts: hour, dim: "proto".into(), val: r.proto.to_string() },
         ] {
             inner.r_dim.entry(dk).or_default().add(&c);
         }
@@ -706,42 +610,13 @@ impl Pipeline {
         Ok(result)
     }
 
+    /// PurgeExporter deletes everything one device exported. What is still
+    /// held in memory is written first, so that it is deleted with the rest.
     pub fn purge_exporter(&self, exporter: &str) -> Result<PurgeSize, String> {
-        self.begin_exporter_purge(exporter);
-        let res = (|| {
-            let _io = self.io.lock().unwrap();
-            let (batch, rts, rhost, rdim) = {
-                let mut i = self.inner.lock().unwrap();
-                let b = std::mem::take(&mut i.batch);
-                let t = std::mem::take(&mut i.r_ts);
-                let h = std::mem::take(&mut i.r_host);
-                let d = std::mem::take(&mut i.r_dim);
-                if let Ok(addr) = exporter.parse::<IpAddr>() {
-                    let addr = unmap(addr);
-                    for minute in i.dedup.values_mut() {
-                        minute.retain(|_, o| o.exporter != Some(addr));
-                    }
-                    i.exp_str.remove(&addr);
-                }
-                (b, t, h, d)
-            };
-            if !batch.is_empty() {
-                match self.st.append_rows(&batch) {
-                    Err(e) => self.fail(&e),
-                    Ok(()) => {
-                        self.rows.fetch_add(batch.len() as u64, Ordering::Relaxed);
-                    }
-                }
-            }
-            if rts.len() + rhost.len() + rdim.len() > 0 {
-                if let Err(e) = self.st.append_rollups(&rts, &rhost, &rdim) {
-                    self.fail(&e);
-                }
-            }
-            self.st.purge_exporter(exporter)
-        })();
-        self.end_exporter_purge(exporter);
-        res
+        self.flush_rows();
+        self.flush_rollups();
+        let _io = self.io.lock().unwrap();
+        self.st.purge_exporter(exporter)
     }
 }
 

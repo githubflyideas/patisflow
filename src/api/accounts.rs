@@ -34,7 +34,7 @@ impl Server {
         }
         write_json(
             200,
-            &json!({"user": c.user, "admin": !c.local && self.is_admin(c), "local": c.local, "token": c.tier, "must_change": must, "fixed": self.accounts.fixed(), "ldap": false}),
+            &json!({"user": c.user, "admin": self.is_admin(c), "must_change": must, "fixed": self.accounts.fixed(), "ldap": false}),
         )
     }
 

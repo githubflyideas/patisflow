@@ -78,13 +78,10 @@ pub struct Server {
     pub demo: bool,
     pub accounts: Arc<FileChecker>,
     pub local_tok: String,
-    pub api_tok: String,
-    pub api_tok_ro: String,
     pub started: Instant,
     pub data_dir: String,
     pub listen: Vec<ListenInfo>,
     mu: Mutex<State>,
-    cleanup_mu: Mutex<()>,
     fails: Mutex<HashMap<String, FailState>>,
     rates: Mutex<Rates>,
 }
@@ -94,7 +91,6 @@ pub struct Server {
 pub struct Ctx {
     pub user: String,
     pub local: bool,
-    pub tier: &'static str,
 }
 
 type H = fn(&Server, &Request, &Ctx) -> Response;
@@ -127,7 +123,6 @@ fn routes() -> &'static [Route] {
             Route { method: "POST", path: "/api/logout", gate: SameOrigin, h: Server::logout },
             Route { method: "GET", path: "/api/loginhint", gate: Open, h: Server::login_hint },
             Route { method: "GET", path: "/api/status", gate: Auth, h: Server::status },
-            Route { method: "GET", path: "/api/openapi.json", gate: Auth, h: Server::openapi },
             Route { method: "GET", path: "/api/manual", gate: Auth, h: Server::manual },
             Route { method: "GET", path: "/api/manual/images/{name}", gate: Auth, h: Server::manual_image },
             Route { method: "GET", path: "/api/me", gate: Auth, h: Server::me },
@@ -138,25 +133,16 @@ fn routes() -> &'static [Route] {
             Route { method: "GET", path: "/api/overview", gate: Data, h: Server::overview },
             Route { method: "GET", path: "/api/topn", gate: Data, h: Server::topn },
             Route { method: "GET", path: "/api/series", gate: Data, h: Server::series },
-            Route { method: "GET", path: "/api/history", gate: Data, h: Server::history },
             Route { method: "GET", path: "/api/records", gate: Data, h: Server::records },
             Route { method: "GET", path: "/api/sources", gate: Auth, h: Server::sources },
             Route { method: "POST", path: "/api/resolve", gate: Auth, h: Server::resolve },
-            Route { method: "GET", path: "/api/cleanup", gate: Admin, h: Server::get_cleanup },
+            Route { method: "GET", path: "/api/cleanup", gate: Auth, h: Server::get_cleanup },
             Route { method: "POST", path: "/api/cleanup", gate: Admin, h: Server::post_cleanup },
             Route { method: "POST", path: "/api/cleanup/exporter", gate: Admin, h: Server::post_purge_exporter },
-            Route { method: "POST", path: "/api/cleanup/device", gate: Admin, h: Server::post_release_device },
         ]
     })
 }
 
-/// The request path with /api/v1/ spelled /api/.
-fn api_path(p: &str) -> String {
-    match p.strip_prefix("/api/v1/") {
-        Some(rest) => format!("/api/{}", rest),
-        None => p.to_string(),
-    }
-}
 
 /// Whether a route's path matches: exact, or the one wildcard segment.
 fn path_matches(route: &str, p: &str) -> bool {
@@ -190,9 +176,9 @@ pub fn error_text(code: &str) -> Option<&'static str> {
         "json_required" => "The request body must be JSON (Content-Type: application/json).",
         "confirm_required" => "The request must say what to delete and carry confirm: true.",
         "bad_dir" => "dir is in or out.",
-        "bad_exporter" => "The exporter address is not an IP address.",
+        "bad_exporter" => "The device address is not an IP address.",
         "bad_user" => "A user name cannot be empty, longer than 64 characters, or contain spaces, colons or a leading #.",
-        "too_short" => "The new password needs at least 12 characters.",
+        "too_short" => "The new password is too short.",
         "default" => "The new password cannot be the default password.",
         "wrong_old" => "The current password is wrong.",
         "wrong_login" => "Wrong user name or password.",
@@ -201,7 +187,6 @@ pub fn error_text(code: &str) -> Option<&'static str> {
         "change_password" => "The default password must be changed first.",
         "cross_origin" => "The request came from another site.",
         "not_admin" => "Only the administrator may do this.",
-        "read_only" => "This API token is read-only; it cannot change anything.",
         "fixed" => "The passwords were given at start and cannot be changed here.",
         "exists" => "A user with this name already exists.",
         "no_user" => "There is no such user.",
@@ -303,9 +288,6 @@ pub fn client_ip(r: &Request) -> String {
 fn actor_of(c: &Ctx) -> &str {
     if !c.user.is_empty() {
         return &c.user;
-    }
-    if c.tier == "read_only" {
-        return "api-read-only";
     }
     if c.local {
         return "local";
@@ -449,13 +431,10 @@ impl Server {
             demo: false,
             accounts,
             local_tok: String::new(),
-            api_tok: String::new(),
-            api_tok_ro: String::new(),
             started: Instant::now(),
             data_dir: String::new(),
             listen: Vec::new(),
             mu: Mutex::new(State { sessions: HashMap::new(), src: SrcRate::default() }),
-            cleanup_mu: Mutex::new(()),
             fails: Mutex::new(HashMap::new()),
             rates: Mutex::new(Rates::default()),
         }
@@ -534,7 +513,7 @@ impl Server {
 
     pub fn is_admin(&self, c: &Ctx) -> bool {
         if c.local {
-            return c.tier != "read_only";
+            return true;
         }
         !c.user.is_empty() && c.user == self.accounts.admin()
     }
@@ -547,22 +526,13 @@ impl Server {
         let ah = r.header("Authorization");
         let tok = ah.strip_prefix("Bearer ").unwrap_or(&ah);
         if !tok.is_empty() {
-            let mut tier = "";
-            for (cand, t) in [(&self.local_tok, "read_write"), (&self.api_tok, "read_write"), (&self.api_tok_ro, "read_only")] {
-                if !cand.is_empty() && crate::auth::const_eq(tok, cand) {
-                    tier = t;
-                    break;
-                }
-            }
-            if !tier.is_empty() {
-                let ap = api_path(&r.path);
-                if !self.demo && self.accounts.has_default() && !ALLOWED_BEFORE_CHANGE.contains(&ap.as_str()) {
+            if !self.local_tok.is_empty() && crate::auth::const_eq(tok, &self.local_tok) {
+                // The local TUI token is not an escape hatch from
+                // first-login onboarding.
+                if !self.demo && self.accounts.has_default() && !ALLOWED_BEFORE_CHANGE.contains(&r.path.as_str()) {
                     return Err(api_error(403, "change_password"));
                 }
-                if tier == "read_only" && r.method != "GET" && r.method != "HEAD" {
-                    return Err(api_error(403, "read_only"));
-                }
-                return Ok(Ctx { user: String::new(), local: true, tier });
+                return Ok(Ctx { user: String::new(), local: true });
             }
         }
         if let Some(c) = r.cookie(COOKIE) {
@@ -586,10 +556,10 @@ impl Server {
                     }
                     let se = se.clone();
                     drop(st);
-                    if se.must_change && !ALLOWED_BEFORE_CHANGE.contains(&api_path(&r.path).as_str()) {
+                    if se.must_change && !ALLOWED_BEFORE_CHANGE.contains(&r.path.as_str()) {
                         return Err(api_error(403, "change_password"));
                     }
-                    return Ok(Ctx { user: se.user, local: false, tier: "" });
+                    return Ok(Ctx { user: se.user, local: false });
                 }
             }
         }
@@ -657,25 +627,16 @@ impl Server {
     }
 
     fn known(&self, p: &str) -> bool {
-        let ap = api_path(p);
-        if p != ap || p.starts_with("/api/") {
-            // both spellings are registered for every route
-            if routes().iter().any(|rt| !rt.path.contains('{') && rt.path == ap) {
-                return true;
-            }
+        if routes().iter().any(|rt| !rt.path.contains('{') && rt.path == p) {
+            return true;
         }
-        for prefix in ["/api/manual/images/", "/api/v1/manual/images/"] {
-            if p.starts_with(prefix) && p.len() > prefix.len() {
-                return true;
-            }
-        }
-        false
+        let prefix = "/api/manual/images/";
+        p.starts_with(prefix) && p.len() > prefix.len()
     }
 
     /// The methods methodsByPath holds for a path (no HEAD added).
     fn methods_by_path(&self, p: &str) -> Vec<&'static str> {
-        let ap = api_path(p);
-        let mut ms: Vec<&'static str> = routes().iter().filter(|rt| rt.path == ap).map(|rt| rt.method).collect();
+        let mut ms: Vec<&'static str> = routes().iter().filter(|rt| rt.path == p).map(|rt| rt.method).collect();
         if ms.is_empty() {
             ms = vec!["GET"];
         }
@@ -713,12 +674,10 @@ impl Server {
         if !self.known(p) {
             return api_error(404, "not_found");
         }
-        let ap = api_path(p);
-        let versioned = p.starts_with("/api/v1/");
-        let _ = versioned;
+        let ap = p;
         let mut path_hit: Vec<&'static str> = Vec::new();
         for rt in routes() {
-            if path_matches(rt.path, &ap) {
+            if path_matches(rt.path, ap) {
                 if method_matches(rt.method, &r.method) {
                     return self.run(rt, r);
                 }

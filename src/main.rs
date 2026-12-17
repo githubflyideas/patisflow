@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const VERSION: &str = "1.5.15";
+pub const VERSION: &str = "1.3.6";
 pub const COMMIT: &str = "unknown";
 
 const USAGE: &str = "vyos-sflow — Linux sFlow analytics with embedded DuckDB
@@ -138,72 +138,15 @@ fn write_private(path: &str, content: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn ensure_api_tokens(dir: &str) -> (String, String) {
-    let mut out = [String::new(), String::new()];
-    for (i, name) in ["api-token", "api-token-readonly"].iter().enumerate() {
-        let path = format!("{}/{}", dir, name);
-        match std::fs::read(&path) {
-            Ok(b) => {
-                out[i] = String::from_utf8_lossy(&b).trim().to_string();
-                continue;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                logf!("api token {}: {} (that tier is disabled)", path, goerr::path_err("open", &path, &e));
-                continue;
-            }
-        }
-        out[i] = auth::hex(&auth::random_bytes(24));
-        if let Err(e) = write_private(&path, &format!("{}\n", out[i])) {
-            logf!("api token {}: {} (that tier is disabled)", path, e);
-            out[i].clear();
-            continue;
-        }
-        logf!("api token made: {}", path);
+/// localURL is how a program on this machine reaches the web UI listening on
+/// a: an all-interfaces address is reached through loopback.
+fn local_url(scheme: &str, a: &str) -> String {
+    let Ok((mut host, port)) = settings::split_host_port(a) else { return format!("{}://{}", scheme, a) };
+    match host.parse::<std::net::IpAddr>() {
+        Ok(ip) if !ip.is_unspecified() => {}
+        _ => host = "127.0.0.1".into(),
     }
-    let [rw, mut ro] = out;
-    if !rw.is_empty() && rw == ro {
-        logf!("api token: api-token and api-token-readonly hold the same value; the read-only tier is disabled until they differ");
-        ro.clear();
-    }
-    (rw, ro)
-}
-
-fn local_url(scheme: &str, addrs: &[String]) -> String {
-    for a in addrs {
-        if let Ok((h, _)) = settings::split_host_port(a) {
-            if h == "127.0.0.1" || h == "::1" {
-                return format!("{}://{}", scheme, a);
-            }
-        }
-    }
-    let mut best = String::new();
-    for a in addrs {
-        let Ok((host, port)) = settings::split_host_port(a) else { continue };
-        let ip: Option<std::net::IpAddr> = host.parse().ok();
-        match ip {
-            Some(ip) if ip.is_loopback() => return format!("{}://{}", scheme, settings::join_host_port(&host, &port)),
-            None => {
-                if best.is_empty() {
-                    best = format!("{}://{}", scheme, settings::join_host_port("127.0.0.1", &port));
-                }
-            }
-            Some(ip) if ip.is_unspecified() => {
-                if best.is_empty() {
-                    best = format!("{}://{}", scheme, settings::join_host_port("127.0.0.1", &port));
-                }
-            }
-            Some(_) => {
-                if best.is_empty() {
-                    best = format!("{}://{}", scheme, settings::join_host_port(&host, &port));
-                }
-            }
-        }
-    }
-    if best.is_empty() {
-        return format!("{}://127.0.0.1:8066", scheme);
-    }
-    best
+    format!("{}://{}", scheme, settings::join_host_port(&host, &port))
 }
 
 fn loopback_only(addr: &str) -> bool {
@@ -217,40 +160,14 @@ fn loopback_only(addr: &str) -> bool {
     }
 }
 
-fn log_startup(scheme: &str, addrs: &[String], listen: &str, data: &str, default_password: bool) {
-    logf!("vyos-sflow {}: {}://{}; sFlow UDP {}; data {}", VERSION, scheme, addrs.join(&format!(", {}://", scheme)), listen, data);
+fn log_startup(scheme: &str, addr: &str, listen: &str, data: &str) {
+    logf!("vyos-sflow {}: {}://{}; sFlow UDP {}; data {}", VERSION, scheme, addr, listen, data);
     logf!("Security notice: bind HTTP and sFlow to a private/internal interface and restrict access with firewall rules. TLS is optional; configure -tls-cert and -tls-key to encrypt web access. No routes or firewall rules are changed automatically.");
     if scheme == "http" {
         logf!("Security notice: HTTP traffic is unencrypted, including credentials; avoid untrusted networks.");
     }
-    let (mut lan, mut wildcard) = (String::new(), String::new());
-    for addr in addrs {
-        let Ok((host, port)) = settings::split_host_port(addr) else { continue };
-        if loopback_only(addr) {
-            continue;
-        }
-        match netaddr::parse_addr(&host) {
-            Some(ip) if ip.is_unspecified() => wildcard = port,
-            _ => {
-                if lan.is_empty() {
-                    lan = format!("{}://{}", scheme, addr);
-                }
-            }
-        }
-    }
-    if !wildcard.is_empty() {
-        logf!("Warning: listening on all interfaces, including WAN. Check the firewall: allow TCP 8066 (web) and UDP 6343 (sFlow) only where intended.");
-        if default_password {
-            logf!("The default password is still set; sign in and change it now.");
-        }
-    } else if !lan.is_empty() {
-        logf!("Open {} in your browser.", lan);
-        logf!("If the page does not open, check the VyOS firewall: allow TCP 8066 (web) and UDP 6343 (sFlow) to the router itself.");
-        if default_password {
-            logf!("The default password is still set; sign in and change it now.");
-        }
-    } else {
-        logf!("Listening on 127.0.0.1 only. To access it from another machine:\n1. Restart and select the LAN address.\n2. Run ssh -N -L 8066:127.0.0.1:8066 <user>@<router-ip> on your client, then open http://127.0.0.1:8066 in your browser.\n3. Configure a reverse proxy on this machine, proxying to 127.0.0.1:8066.");
+    if loopback_only(addr) {
+        logf!("Web UI is reachable from this machine only. For remote access use -addr PRIVATE_IP:8066 (or VYOS_SFLOW_ADDR), or an SSH tunnel: ssh -N -L 8066:127.0.0.1:8066 SSH_USER@ROUTER_IP");
     }
 }
 
@@ -287,8 +204,7 @@ fn go_listen_addr(ln: &TcpListener) -> String {
 }
 
 fn healthz(pipe: &pipeline::Pipeline) -> http::Response {
-    let t = timefmt::unix_nano(std::time::SystemTime::now()) as i64 - 5 * 60 * 1_000_000_000;
-    if pipe.failed_since_nanos(t) {
+    if pipe.write_errs.load(Ordering::Relaxed) != 0 {
         return http::Response::error(503, "storage unhealthy");
     }
     let mut r = http::Response::new(200);
@@ -329,7 +245,6 @@ fn serve(args: &[String]) -> Result<(), String> {
         let mut input = std::io::stdin();
         let mut out = std::io::stdout();
         cfg.prompt_web_address(interactive, &mut input, &mut out, &local)?;
-        cfg.prompt_sflow_address(interactive, &mut input, &mut out, &local)?;
     }
     unsafe {
         libc::signal(libc::SIGINT, on_signal as usize);
@@ -345,8 +260,8 @@ fn serve_configured(cfg: &settings::Config, initial_password: &str) -> Result<()
         dir: cfg.data.clone(),
         memory_fraction: cfg.memory_fraction,
         threads: cfg.db_threads,
-        raw_days: store::retention::RECORD_DAYS,
-        rollup_days: cfg.rollup_days(),
+        raw_days: 2,
+        rollup_days: 2,
         accept_retention_change: cfg.accept_48h_retention,
         ..Default::default()
     })?);
@@ -368,7 +283,7 @@ fn serve_configured(cfg: &settings::Config, initial_password: &str) -> Result<()
 fn serve_store(cfg: &settings::Config, checker: &Arc<auth::FileChecker>, st: &Arc<store::Store>, errs: &mut Vec<String>) -> Result<(), String> {
     let pipe = pipeline::Pipeline::new(18, st.clone());
     let col = collector::Collector::new(pipe.clone());
-    col.lock_first(&cfg.data)?;
+    logf!("sFlow header identities are recorded without sender filtering. Restrict UDP access with a firewall when needed.");
     let bl = Arc::new(blocklist::Blocklist::new(&cfg.data).map_err(|e| goerr::io_text(&e))?);
     col.set_block(Some(bl.clone()));
     let listener = col.listen(&cfg.listen, "sflow")?;
@@ -437,22 +352,16 @@ fn serve_web(
         }
     }
     let _token_guard = Remove(token_path);
-    let (api_tok, api_tok_ro) = ensure_api_tokens(&cfg.data);
     let port = settings::split_host_port(&listener.local_addr()).map(|x| x.1).unwrap_or_default();
     let dns = dnsres::Resolver::new(50.0, 32, Duration::from_secs(600));
     let mut srv = api::Server::new(st.clone(), pipe.clone(), col.clone(), dns, checker.clone());
     srv.version = VERSION.into();
     srv.build_kind = "community".into();
     srv.local_tok = token.clone();
-    srv.api_tok = api_tok;
-    srv.api_tok_ro = api_tok_ro;
     srv.data_dir = cfg.data.clone();
     srv.listen = vec![api::ListenInfo { name: "sflow".into(), port }];
 
-    let mut lns = Vec::new();
-    for addr in cfg.addrs() {
-        lns.push(listen_tcp(&addr)?);
-    }
+    let ln = listen_tcp(&cfg.addr)?;
     let mut scheme = "http";
     let mut tls = None;
     if !cfg.tls_cert.is_empty() || !cfg.tls_key.is_empty() {
@@ -481,9 +390,9 @@ fn serve_web(
         srv2.handle(r)
     });
     let hs = http::Server::new(handler, tls);
-    let bound: Vec<String> = lns.iter().map(go_listen_addr).collect();
+    let bound = go_listen_addr(&ln);
     let mut threads = Vec::new();
-    for ln in lns {
+    {
         let h = hs.clone();
         threads.push(std::thread::spawn(move || {
             let _ = h.serve(ln);
@@ -492,7 +401,7 @@ fn serve_web(
     let url_path = format!("{}/.tui-url", cfg.data);
     write_private(&url_path, &local_url(scheme, &bound))?;
     let _url_guard = Remove(url_path);
-    log_startup(scheme, &bound, &listener.local_addr(), &cfg.data, checker.has_default());
+    log_startup(scheme, &bound, &listener.local_addr(), &cfg.data);
     while !STOP.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(100));
     }

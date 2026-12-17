@@ -149,13 +149,8 @@ impl Store {
         self.load_segments()?;
         let (cond, args) = if all { ("true", vec![]) } else { ("ts < ?", vec![ts(before)]) };
         done.rows += conn.exec(&format!("DELETE FROM hot WHERE {cond}"), &args)? as i64;
-        for t in ["r_ts", "r_host", "r_dim", "r_hour"] {
+        for t in ["r_ts", "r_host", "r_dim"] {
             conn.exec(&format!("DELETE FROM {t} WHERE {cond}"), &args)?;
-        }
-        if all {
-            self.clear_unsummarised(conn)?;
-        } else {
-            self.prune_unsummarised(conn, before)?;
         }
         conn.exec("CHECKPOINT", &[]).map_err(|e| format!("purge: checkpoint: {e}"))?;
         Ok(())

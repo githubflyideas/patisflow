@@ -8,7 +8,7 @@ use crate::jsonx::num;
 use crate::store::query::{Filter, Query};
 use crate::tm;
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 use std::time::{Instant, SystemTime};
 
@@ -19,29 +19,22 @@ fn range(key: &str) -> Option<i64> {
         "15m" => 15 * m,
         "30m" => 30 * m,
         "1h" => 60 * m,
-        "2h" => 2 * tm::HOUR,
-        "4h" => 4 * tm::HOUR,
         "6h" => 6 * tm::HOUR,
-        "8h" => 8 * tm::HOUR,
         "12h" => 12 * tm::HOUR,
-        "18h" => 18 * tm::HOUR,
-        "1d" | "24h" => tm::DAY,
-        "2d" | "48h" => 2 * tm::DAY,
-        "3d" => 3 * tm::DAY,
-        "4d" => 4 * tm::DAY,
-        "5d" => 5 * tm::DAY,
+        "24h" => tm::DAY,
+        "48h" => 2 * tm::DAY,
         _ => return None,
     })
 }
 
-/// historyWindow: the period a request asks for, within the last 8 days.
+/// historyWindow bounds queries, not retention; no stored data is deleted.
 pub fn history_window(v: &UrlQuery, now: i64) -> Result<(i64, i64), String> {
     let now = tm::trunc(now, 1000);
-    let max = crate::store::retention::DETAIL_DAYS * tm::DAY;
+    let max = 2 * tm::DAY;
     let mut to = now;
     let from;
     if v.has("range") && range(&v.get("range")).is_none() {
-        return Err("unsupported range; maximum is 5d".into());
+        return Err("unsupported range; maximum is 48h".into());
     }
     if v.has("from") || v.has("to") {
         let (f, t) = (atoi(&v.get("from")), atoi(&v.get("to")));
@@ -57,11 +50,11 @@ pub fn history_window(v: &UrlQuery, now: i64) -> Result<(i64, i64), String> {
         if key.is_empty() {
             key = "1h".into();
         }
-        let d = range(&key).ok_or("unsupported range; maximum is 5d")?;
+        let d = range(&key).ok_or("unsupported range; maximum is 48h")?;
         from = now - d;
     }
     if from < now - max || to > now || to.saturating_sub(from) > max {
-        return Err("history must be within the last 8 days".into());
+        return Err("history must be within the last 48 hours".into());
     }
     Ok((from, to))
 }
@@ -155,7 +148,6 @@ fn source_json(si: &SourceInfo) -> Map<String, Value> {
     let t = |x: Option<SystemTime>| Value::String(crate::timefmt::json(x.unwrap_or_else(crate::timefmt::zero)));
     let mut m = Map::new();
     m.insert("exporter".into(), si.exporter.clone().into());
-    m.insert("agent_address".into(), si.agent_address.clone().into());
     m.insert("proto".into(), si.proto.clone().into());
     m.insert("domain".into(), si.domain.into());
     m.insert("packets".into(), si.packets.into());
@@ -224,17 +216,9 @@ fn statfs_free(dir: &str) -> u64 {
     }
 }
 
-fn zero_ms(us: i64) -> i64 {
-    if us == tm::ZERO || us == 0 {
-        0
-    } else {
-        tm::milli(us)
-    }
-}
-
 impl Server {
     pub(super) fn sample_sources(&self, now: Instant) {
-        let srcs = self.col.sources();
+        let srcs = self.col.sources().unwrap_or_default();
         let mut st = self.mu.lock().unwrap();
         let dt = st.src.at.map(|a| now.duration_since(a).as_secs_f64()).unwrap_or(f64::INFINITY);
         for si in &srcs {
@@ -251,12 +235,6 @@ impl Server {
             st.src.last.insert(k, si.records);
         }
         st.src.at = Some(now);
-    }
-
-    pub(super) fn drop_src_rates(&self, prefix: &str) {
-        let mut st = self.mu.lock().unwrap();
-        st.src.last.retain(|k, _| !k.starts_with(prefix));
-        st.src.ps.retain(|k, _| !k.starts_with(prefix));
     }
 
     pub(super) fn overview(&self, r: &Request, _c: &Ctx) -> Response {
@@ -283,7 +261,6 @@ impl Server {
             Err(e) => return fail(&e),
         };
         out.insert("series".into(), series_json_nil(&se));
-        out.insert("partial".into(), se.partial.into());
         let dir = r.query().get("dir");
         match dir.as_str() {
             "" | "in" | "out" => {}
@@ -316,7 +293,7 @@ impl Server {
         for i in 0..se.times.len() {
             let mut sum = 0.0;
             for v in &se.values {
-                if let Some(Some(x)) = v.get(i) {
+                if let Some(x) = v.get(i) {
                     sum += *x;
                 }
             }
@@ -331,7 +308,7 @@ impl Server {
     }
 
     pub(super) fn topn(&self, r: &Request, _c: &Ctx) -> Response {
-        let mut q = match parse_query(r) {
+        let q = match parse_query(r) {
             Ok(q) => q,
             Err(e) => return fail(&e),
         };
@@ -341,43 +318,29 @@ impl Server {
         if by.is_empty() {
             by = "wire".into();
         }
-        let d = q.to - q.from;
-        if d > crate::store::retention::RECORD_DAYS * tm::DAY {
-            q.to = tm::trunc(q.to, tm::HOUR) + tm::HOUR;
-            let h = tm::HOUR;
-            let rounded = (d + h / 2) / h * h;
-            q.from = q.to - rounded;
-        }
         let rows = match self.store.top_n_by(&q, &dim, limit_param(r, 66), &by, v.get("asc") == "1") {
             Ok(r) => r,
             Err(e) => return fail(&e),
         };
-        let partial = match self.store.partial(&q) {
-            Ok(p) => p,
-            Err(e) => return fail(&e),
-        };
-        write_json(200, &json!({"dim": dim, "rows": rows.iter().map(|r| r.json()).collect::<Vec<_>>(), "partial": partial}))
+        write_json(200, &json!({"dim": dim, "rows": rows.iter().map(|r| r.json()).collect::<Vec<_>>()}))
     }
 
     pub(super) fn sources(&self, _r: &Request, _c: &Ctx) -> Response {
         let now = SystemTime::now();
-        let srcs = self.col.sources();
-        let ifaces = self.col.iface_checks(now);
-        let agrees = counters_agree(&ifaces);
-        let rec_ps: HashMap<String, f64> = {
-            let st = self.mu.lock().unwrap();
-            srcs.iter().map(|si| (src_key(si), st.src.ps.get(&src_key(si)).copied().unwrap_or(0.0))).collect()
-        };
+        // 1.3.6 lists under s.mu, as the rates are read
+        let st = self.mu.lock().unwrap();
+        let srcs = self.col.sources().unwrap_or_default();
+        let agrees = counters_agree(&self.col.iface_checks(now).unwrap_or_default());
         let mut active = HashSet::new();
         for si in &srcs {
             if since(si.last_seen) < 120.0 {
                 active.insert(si.exporter.clone());
             }
         }
-        let bl = self.col.block.lock().unwrap().clone().map(|b| b.list()).unwrap_or_default();
-        let on: HashSet<String> = bl.iter().map(|b| b.address.clone()).collect();
-        let mut out = Vec::new();
-        let mut stale = Vec::new();
+        let bl = self.col.block.lock().unwrap().clone().map(|b| b.list());
+        let on: HashSet<String> = bl.iter().flatten().map(|b| b.address.clone()).collect();
+        let mut out: Vec<Value> = Vec::new();
+        let mut stale: Vec<Value> = Vec::new();
         for si in &srcs {
             let mut status = "ok";
             let mut issues: Vec<&str> = Vec::new();
@@ -419,13 +382,14 @@ impl Server {
             }
             let mut m = source_json(si);
             m.insert("status".into(), status.into());
-            m.insert("issues".into(), json!(issues));
-            m.insert("rec_per_sec".into(), num(rec_ps.get(&src_key(si)).copied().unwrap_or(0.0)));
+            m.insert("issues".into(), if issues.is_empty() { Value::Null } else { json!(issues) });
+            m.insert("rec_per_sec".into(), num(st.src.ps.get(&src_key(si)).copied().unwrap_or(0.0)));
             if on.contains(&si.exporter) {
                 m.insert("blocked".into(), true.into());
             }
             out.push(Value::Object(m));
         }
+        drop(st);
         let ls: Vec<Value> = self
             .col
             .listeners
@@ -437,12 +401,21 @@ impl Server {
                 "dropped": l.dropped.load(Ordering::Relaxed), "panics": l.panics.load(Ordering::Relaxed), "rcvbuf": l.rcv_buf})
             })
             .collect();
-        write_json(
-            200,
-            &json!({"sources": out, "listeners": ls, "stale": stale, "stream": self.col.stream_status().json(),
-                "ifaces": ifaces.iter().map(|i| i.json()).collect::<Vec<_>>(),
-                "state_limited": self.col.state_limited.load(Ordering::Relaxed), "blocked": bl.iter().map(|b| b.json()).collect::<Vec<_>>()}),
-        )
+        let nil_empty = |v: Vec<Value>| if v.is_empty() { Value::Null } else { Value::Array(v) };
+        let ifaces = match self.col.iface_checks(now) {
+            None => Value::Null,
+            Some(v) => Value::Array(v.iter().map(|i| i.json()).collect()),
+        };
+        let mut res = Map::new();
+        res.insert("sources".into(), nil_empty(out));
+        res.insert("listeners".into(), nil_empty(ls));
+        res.insert("stale".into(), nil_empty(stale));
+        res.insert("stream".into(), self.col.stream_status().json());
+        res.insert("ifaces".into(), ifaces);
+        if let Some(bl) = bl {
+            res.insert("blocked".into(), Value::Array(bl.iter().map(|b| b.json()).collect()));
+        }
+        write_json(200, &Value::Object(res))
     }
 
     fn waiting(&self, srcs: &[SourceInfo]) -> Value {
@@ -470,38 +443,33 @@ impl Server {
                 need = (u.disk_bytes as f64 / age * self.store.retention_days() as f64) as i64;
             }
         }
-        let (guard_cut, disk_short) = self.store.guard_cut_state();
-        let srcs = self.col.sources();
+        let srcs = self.col.sources().unwrap_or_default();
         let mut warn = 0;
         for si in &srcs {
             if si.sampling_state == "waiting" || si.lost_pct >= 1.0 || since(si.last_seen) > 120.0 {
                 warn += 1;
             }
         }
-        let stream = self.col.stream_status();
-        if stream.silent {
-            warn += 1;
-        }
         let p = &self.pipe;
-        let listen: Vec<Value> = self.listen.iter().map(|l| json!({"name": l.name, "port": l.port})).collect();
+        let listen: Value = if self.listen.is_empty() { Value::Null } else { Value::Array(self.listen.iter().map(|l| json!({"name": l.name, "port": l.port})).collect()) };
         let tls = match &self.cert {
             None => Value::Null,
             Some(c) => json!({"self_signed": c.self_signed, "names": c.names, "fingerprint": c.fingerprint, "expires": tm::fmt(c.not_after_unix * tm::SEC, "%Y-%m-%d")}),
         };
+        let waiting = self.waiting(&self.col.sources().unwrap_or_default());
         let v = json!({
             "version": self.version, "build": self.build_kind, "tls": tls, "now": crate::timefmt::unix_milli(SystemTime::now()),
             "settle_s": num(crate::store::query::settle() as f64 / tm::SEC as f64), "demo": self.demo, "uptime": self.started.elapsed().as_secs() as i64,
             "records_per_sec": num(rec), "rows_per_sec": num(rows), "dropped": p.dropped.load(Ordering::Relaxed), "dup_rows": p.dup_rows.load(Ordering::Relaxed),
             "dedup_full": p.dedup_full.load(Ordering::Relaxed), "counter_samples": p.counter_samples.load(Ordering::Relaxed),
-            "dropped_counters": p.dropped_counters.load(Ordering::Relaxed), "history_days": self.store.summary_days(),
+            "dropped_counters": p.dropped_counters.load(Ordering::Relaxed), "history_days": 2,
             "write_errors": p.write_errs.load(Ordering::Relaxed), "implausible": p.implausible.load(Ordering::Relaxed), "last_error": p.last_error(),
             "disk_bytes": u.disk_bytes, "disk_free": free, "disk_need": need, "retention_days": self.store.retention_days(), "oldest": tm::milli(u.oldest),
-            "guard_cut": zero_ms(guard_cut), "disk_short": disk_short, "summary_guard_cut": zero_ms(self.store.summary_guard_cut()),
-            "summary_folded": self.store.summary_folded(), "hot_rows": u.hot_rows, "segments": u.segments, "segment_rows": u.segment_rows,
+            "hot_rows": u.hot_rows, "segments": u.segments, "segment_rows": u.segment_rows,
             "dns_upstream": self.dns.upstream(), "dns_queries": self.dns.queries.load(Ordering::Relaxed),
-            "waiting": self.waiting(&srcs), "source_warnings": warn, "skewed": self.col.skewed.load(Ordering::Relaxed),
-            "state_limited": self.col.state_limited.load(Ordering::Relaxed), "go": env!("RUSTC_VERSION"),
-            "sources": srcs.len(), "listen": listen, "addrs": crate::netif::local_ips(), "stream": stream.json(),
+            "waiting": waiting, "source_warnings": warn, "skewed": self.col.skewed.load(Ordering::Relaxed),
+            "go": env!("RUSTC_VERSION"),
+            "sources": srcs.len(), "listen": listen, "addrs": crate::netif::local_ips(), "stream": self.col.stream_status().json(),
         });
         write_json(200, &v)
     }
@@ -555,13 +523,6 @@ impl Server {
         let top = atoi(&v.get("top")).unwrap_or(0);
         match self.store.series_by(&q, &v.get("by"), &measure, top) {
             Ok(se) => write_json(200, &series_json_nil(&se)),
-            Err(e) => fail(&e),
-        }
-    }
-
-    pub(super) fn history(&self, _r: &Request, _c: &Ctx) -> Response {
-        match self.store.history(tm::now(), 8) {
-            Ok(h) => write_json(200, &h.json()),
             Err(e) => fail(&e),
         }
     }
