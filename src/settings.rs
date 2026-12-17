@@ -83,7 +83,7 @@ pub fn parse_addr_zone(s: &str) -> Option<(IpAddr, String)> {
 }
 
 pub fn flagset(c: &Config) -> FlagSet {
-    let mut fs = FlagSet::new("patiflow serve");
+    let mut fs = FlagSet::new("patisflow serve");
     fs.add("accept-48h-retention", Val::Bool(false), "explicitly accept migration of existing history to rolling 48-hour retention");
     fs.add("addr", Val::Str(c.addr.clone()), "web/API address (loopback 127.0.0.1 by default; use a private interface IP or 0.0.0.0 for remote access)");
     fs.add("listen", Val::Str(c.listen.clone()), "one sFlow-only UDP address (all interfaces by default; private interface recommended)");

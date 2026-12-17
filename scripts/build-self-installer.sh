@@ -2,7 +2,7 @@
 # Wrap a trusted CI archive without repacking. Digest proves integrity, not origin.
 set -euo pipefail
 umask 077
-ROOT=patiflow-1.3.6-linux-amd64
+ROOT=patisflow-1.3.6-linux-amd64
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 archive= output=
 while (($#)); do
@@ -47,7 +47,7 @@ function header( i,sum,check,name,prefix,parts,n,type,mode,size) {
 END {
  if(failed) exit 1
  if(offset || skip || zeros<2) bad("Invalid archive: truncated tar")
- count=split("patiflow packaging/install.sh packaging/common.sh packaging/uninstall.sh packaging/service.env.example packaging/patiflow.service packaging/setup.sh packaging/patiflow-ready.service",required," ")
+ count=split("patisflow packaging/install.sh packaging/common.sh packaging/uninstall.sh packaging/service.env.example packaging/patisflow.service packaging/setup.sh packaging/patisflow-ready.service",required," ")
  for(i=1;i<=count;i++) if(!regular[root "/" required[i]]) bad("Incomplete release archive")
 }' || fail 'Archive validation failed'
 digest=$(sha256sum "$tmp/payload"); digest=${digest%% *}

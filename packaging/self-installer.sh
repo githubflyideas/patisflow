@@ -2,7 +2,7 @@
 # Generated offline wrapper. Payload is a trusted CI archive, not a download.
 set -euo pipefail
 umask 077
-fail() { printf 'patiflow: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'patisflow: %s\n' "$*" >&2; exit 1; }
 mode=install
 case ${1-} in
     --help) printf 'Usage: sudo bash FILE.run\n       bash FILE.run --check\nOffline Linux x86_64 installation. --check verifies and extracts privately, without installing.\n'; exit 0 ;;
@@ -14,7 +14,7 @@ esac
 for cmd in mktemp tail sha256sum tar rm mkdir; do
     command -v "$cmd" >/dev/null || fail "Required command missing: $cmd"
 done
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/patiflow.XXXXXXXX")
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/patisflow.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -23,7 +23,7 @@ printf '%s  %s\n' '@SHA256@' "$tmp/payload.tar.gz" | sha256sum -c - >/dev/null |
 mkdir "$tmp/content"
 tar -xzf "$tmp/payload.tar.gz" -C "$tmp/content" --no-same-owner --no-same-permissions
 package="$tmp/content/@ROOT@"
-[[ -s $package/patiflow && -f $package/packaging/install.sh ]] || fail 'Incomplete release archive'
+[[ -s $package/patisflow && -f $package/packaging/install.sh ]] || fail 'Incomplete release archive'
 if [[ $mode == check ]]; then
     printf 'Payload SHA256 and extraction verified; no installation performed.\n'
     exit 0

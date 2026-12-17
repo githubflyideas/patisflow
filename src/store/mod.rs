@@ -266,7 +266,7 @@ impl Store {
             Err(e) => {
                 let es = e.to_string();
                 if es.contains("lock") {
-                    return Err(format!("the data directory {} is in use by another patiflow process ({})", opt.dir, es));
+                    return Err(format!("the data directory {} is in use by another patisflow process ({})", opt.dir, es));
                 }
                 return Err(format!("cannot open the database in {}: {}", opt.dir, es));
             }

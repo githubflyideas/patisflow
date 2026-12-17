@@ -1,18 +1,18 @@
 [Unit]
-Description=patiflow collector and analysis (1.3.6)
-Requires=patiflow-ready.service
-After=network.target patiflow-ready.service
-RequiresMountsFor=/config/patiflow/data
+Description=patisflow collector and analysis (1.3.6)
+Requires=patisflow-ready.service
+After=network.target patisflow-ready.service
+RequiresMountsFor=/config/patisflow/data
 StartLimitIntervalSec=60
 StartLimitBurst=3
 
 [Service]
 Type=simple
-User=patiflow
-Group=patiflow
-EnvironmentFile=/config/patiflow/service.env
-ExecStart=/config/patiflow/bin/patiflow serve
-WorkingDirectory=/config/patiflow/data
+User=patisflow
+Group=patisflow
+EnvironmentFile=/config/patisflow/service.env
+ExecStart=/config/patisflow/bin/patisflow serve
+WorkingDirectory=/config/patisflow/data
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=90s
@@ -30,7 +30,7 @@ LockPersonality=true
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/config/patiflow/data
+ReadWritePaths=/config/patisflow/data
 MemoryHigh=768M
 MemoryMax=1G
 TasksMax=64
