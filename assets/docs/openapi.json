@@ -1,0 +1,2570 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "vyos-sflow API",
+  "version": "1.0",
+  "description": "The supported API for scripts and monitoring systems. The base path is /api/v1; the older /api spelling of every route is kept working as an alias. Sign in with POST /login for a session cookie, or send an API token as Authorization: Bearer <token>. Two token tiers are kept in the data directory: api-token (read-write) and api-token-readonly (read-only: GET only, and the administrator calls stay closed to it, reading included). Request and response fields are snake_case. Errors are {\"error\": code, \"message\": text}: the code is stable and listed below, the text is for people. A wrong method is answered 405 with an Allow header. x-admin-required says whether an administrator is required; false means the administrator is not required; the operation description states any own-account or file condition, and an empty security list means no sign-in. stream.source_address is the accepted UDP source address; sources[].agent_address and cleanup exporters[].exporter_address are agent addresses from sFlow headers."
+ },
+ "servers": [
+  {
+   "url": "/api/v1"
+  }
+ ],
+ "security": [
+  {
+   "session": []
+  },
+  {
+   "token": []
+  }
+ ],
+ "paths": {
+  "/login": {
+   "post": {
+    "summary": "Sign in; sets the session cookie.",
+    "security": [],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "user",
+         "password"
+        ],
+        "properties": {
+         "user": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Signed in.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "user": {
+           "type": "string"
+          },
+          "must_change": {
+           "type": "boolean",
+           "description": "True while the default password must be changed before anything else."
+          }
+         },
+         "required": [
+          "user",
+          "must_change"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false
+   }
+  },
+  "/logout": {
+   "post": {
+    "summary": "End this session.",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "Signed out.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "description": "Empty."
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false
+   }
+  },
+  "/loginhint": {
+   "get": {
+    "summary": "Whether the sign-in page should mention the default password.",
+    "security": [],
+    "responses": {
+     "200": {
+      "description": "The hint.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "demo": {
+           "type": "boolean"
+          },
+          "default": {
+           "type": "boolean",
+           "description": "True while some account still has the default password."
+          },
+          "user": {
+           "type": "string",
+           "description": "Demo only."
+          },
+          "password": {
+           "type": "string",
+           "description": "Demo only."
+          }
+         },
+         "required": [
+          "demo",
+          "default"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false
+   }
+  },
+  "/status": {
+   "get": {
+    "summary": "Version, build, TLS certificate, clock, settling delay and uptime.",
+    "responses": {
+     "200": {
+      "description": "Status, including stream.source_address.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Status"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/openapi.json": {
+   "get": {
+    "summary": "This API description, as served by the service.",
+    "responses": {
+     "200": {
+      "description": "The OpenAPI description.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ],
+    "x-admin-required": false
+   }
+  },
+  "/manual": {
+   "get": {
+    "summary": "The manual, as Markdown, in the requested language.",
+    "parameters": [
+     {
+      "name": "lang",
+      "in": "query",
+      "required": false,
+      "description": "Language code, such as en or zh. The manual ships in English; any code returns the English manual.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The manual.",
+      "content": {
+       "text/markdown": {
+        "schema": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/manual/images/{name}": {
+   "get": {
+    "summary": "Manual image (none shipped in this build).",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "404": {
+      "description": "No manual image is shipped under this name.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "description": "The route is retained for compatibility with the manual renderer, but no manual screenshots are embedded in this build, so every name currently answers 404 with code not_found.",
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/me": {
+   "get": {
+    "summary": "The caller, whether a signed-in user is the administrator, which token tier is in use, and whether the password must be changed.",
+    "responses": {
+     "200": {
+      "description": "The caller.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "user": {
+           "type": "string",
+           "description": "The signed-in user, or empty for a token caller."
+          },
+          "admin": {
+           "type": "boolean",
+           "description": "True only for the signed-in administrator; a token reports false."
+          },
+          "local": {
+           "type": "boolean",
+           "description": "True when an API token (or the terminal view token) is in use."
+          },
+          "token": {
+           "type": "string",
+           "enum": [
+            "",
+            "read_write",
+            "read_only"
+           ],
+           "description": "The token tier in use; empty for a signed-in user."
+          },
+          "must_change": {
+           "type": "boolean"
+          },
+          "fixed": {
+           "type": "boolean"
+          },
+          "ldap": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/password": {
+   "post": {
+    "summary": "Change one's own password.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "old",
+         "new"
+        ],
+        "properties": {
+         "old": {
+          "type": "string"
+         },
+         "new": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Changed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "description": "Empty."
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "description": "Changes the signed-in user's own password and requires a writable password file; an API token alone is not enough."
+   }
+  },
+  "/users": {
+   "get": {
+    "summary": "The users (administrator).",
+    "responses": {
+     "200": {
+      "description": "The users.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "users": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "admin": {
+           "type": "string",
+           "description": "The administrator account."
+          }
+         },
+         "required": [
+          "users",
+          "admin"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": true,
+    "description": "Requires the signed-in administrator and a writable password file; an API token alone is not enough."
+   },
+   "post": {
+    "summary": "Add a user, or with reset reset a user's password (administrator).",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "user",
+         "password"
+        ],
+        "properties": {
+         "user": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string"
+         },
+         "reset": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Saved.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "description": "Empty."
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": true,
+    "description": "Requires the signed-in administrator and a writable password file; an API token alone is not enough."
+   },
+   "delete": {
+    "summary": "Delete a user (administrator).",
+    "parameters": [
+     {
+      "name": "user",
+      "in": "query",
+      "required": true,
+      "description": "The user to delete.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Deleted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "description": "Empty."
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": true,
+    "description": "Requires the signed-in administrator and a writable password file; an API token alone is not enough."
+   }
+  },
+  "/overview": {
+   "get": {
+    "summary": "Totals, the traffic chart and its peak for a period; with dir, the chart in or out through the busiest sampled interface. Chart buckets with no data recorded are null (a gap), not zero; partial is true when minutes of the period have no data, so the totals do not cover the whole period. now_bps is the average over the last five complete minutes.",
+    "parameters": [
+     {
+      "name": "range",
+      "in": "query",
+      "required": false,
+      "description": "Period ending now. Ignored when from and to are given.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "5m",
+        "15m",
+        "30m",
+        "1h",
+        "2h",
+        "4h",
+        "6h",
+        "8h",
+        "12h",
+        "18h",
+        "1d",
+        "24h",
+        "2d",
+        "48h",
+        "3d",
+        "4d",
+        "5d"
+       ]
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Start, Unix milliseconds; with to, a period within the last 8 days.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "End, Unix milliseconds.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "f",
+      "in": "query",
+      "required": false,
+      "description": "Filters, JSON: [{\"f\": field, \"v\": value, \"neg\": bool}], fields ip, src, dst, port, proto, app, exporter; at most 20.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "dup",
+      "in": "query",
+      "required": false,
+      "description": "1 counts traffic reported by several devices once per device.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1"
+       ]
+      }
+     },
+     {
+      "name": "tz",
+      "in": "query",
+      "required": false,
+      "description": "The viewer's offset from UTC in minutes; days and hours are cut on that clock.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "dir",
+      "in": "query",
+      "required": false,
+      "description": "in or out.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "in",
+        "out"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The overview.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "from": {
+           "type": "integer",
+           "description": "Period start, Unix milliseconds."
+          },
+          "to": {
+           "type": "integer",
+           "description": "Period end, Unix milliseconds."
+          },
+          "totals": {
+           "type": "object",
+           "properties": {
+            "bytes": {
+             "type": "integer"
+            },
+            "wire": {
+             "type": "integer"
+            },
+            "pkts": {
+             "type": "integer"
+            },
+            "flows": {
+             "type": "integer"
+            }
+           },
+           "required": [
+            "bytes",
+            "wire",
+            "pkts",
+            "flows"
+           ]
+          },
+          "now_bps": {
+           "type": "number",
+           "description": "Wire bits per second averaged over the last five complete minutes."
+          },
+          "series": {
+           "$ref": "#/components/schemas/Series"
+          },
+          "partial": {
+           "type": "boolean"
+          },
+          "peak_bps": {
+           "type": "number"
+          },
+          "peak_at": {
+           "type": "integer",
+           "description": "Unix milliseconds."
+          },
+          "dir_iface": {
+           "type": "string",
+           "description": "With dir: the sampled interfaces the direction chart covers."
+          },
+          "dir_series": {
+           "$ref": "#/components/schemas/Series"
+          }
+         },
+         "required": [
+          "from",
+          "to",
+          "totals",
+          "series",
+          "partial",
+          "peak_bps",
+          "peak_at"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/topn": {
+   "get": {
+    "summary": "Top hosts, clients, servers, services or protocols; partial is true when minutes of the period have no data, so the ranking does not cover the whole period.",
+    "parameters": [
+     {
+      "name": "range",
+      "in": "query",
+      "required": false,
+      "description": "Period ending now. Ignored when from and to are given.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "5m",
+        "15m",
+        "30m",
+        "1h",
+        "2h",
+        "4h",
+        "6h",
+        "8h",
+        "12h",
+        "18h",
+        "1d",
+        "24h",
+        "2d",
+        "48h",
+        "3d",
+        "4d",
+        "5d"
+       ]
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Start, Unix milliseconds; with to, a period within the last 8 days.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "End, Unix milliseconds.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "f",
+      "in": "query",
+      "required": false,
+      "description": "Filters, JSON: [{\"f\": field, \"v\": value, \"neg\": bool}], fields ip, src, dst, port, proto, app, exporter; at most 20.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "dup",
+      "in": "query",
+      "required": false,
+      "description": "1 counts traffic reported by several devices once per device.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1"
+       ]
+      }
+     },
+     {
+      "name": "tz",
+      "in": "query",
+      "required": false,
+      "description": "The viewer's offset from UTC in minutes; days and hours are cut on that clock.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "dim",
+      "in": "query",
+      "required": false,
+      "description": "What to rank.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "host",
+        "client",
+        "server",
+        "app",
+        "proto"
+       ]
+      }
+     },
+     {
+      "name": "by",
+      "in": "query",
+      "required": false,
+      "description": "Ranked by.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "wire",
+        "bytes",
+        "pkts",
+        "flows"
+       ]
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 1000, default 66.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "asc",
+      "in": "query",
+      "required": false,
+      "description": "1 for the smallest first.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The ranking; rows is [] when empty.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/TopN"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/series": {
+   "get": {
+    "summary": "A measure over time split by one dimension; buckets with no data recorded are null (a gap), not zero, and partial marks a period with such minutes.",
+    "parameters": [
+     {
+      "name": "range",
+      "in": "query",
+      "required": false,
+      "description": "Period ending now. Ignored when from and to are given.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "5m",
+        "15m",
+        "30m",
+        "1h",
+        "2h",
+        "4h",
+        "6h",
+        "8h",
+        "12h",
+        "18h",
+        "1d",
+        "24h",
+        "2d",
+        "48h",
+        "3d",
+        "4d",
+        "5d"
+       ]
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Start, Unix milliseconds; with to, a period within the last 8 days.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "End, Unix milliseconds.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "f",
+      "in": "query",
+      "required": false,
+      "description": "Filters, JSON: [{\"f\": field, \"v\": value, \"neg\": bool}], fields ip, src, dst, port, proto, app, exporter; at most 20.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "dup",
+      "in": "query",
+      "required": false,
+      "description": "1 counts traffic reported by several devices once per device.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1"
+       ]
+      }
+     },
+     {
+      "name": "tz",
+      "in": "query",
+      "required": false,
+      "description": "The viewer's offset from UTC in minutes; days and hours are cut on that clock.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "by",
+      "in": "query",
+      "required": true,
+      "description": "Split by. Required: a call without it is refused with 400.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "host",
+        "app",
+        "proto"
+       ]
+      }
+     },
+     {
+      "name": "measure",
+      "in": "query",
+      "required": false,
+      "description": "Bits or packets per second.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "wire",
+        "pkts"
+       ]
+      }
+     },
+     {
+      "name": "top",
+      "in": "query",
+      "required": false,
+      "description": "How many values to keep apart, at most 20.",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The series.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Series"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/history": {
+   "get": {
+    "summary": "The History page's fixed chart: wire bytes per hour by application for the 120 days (2,880 hours) before the current hour, the 8 largest applications of the period and the rest as __other__. An hour with nothing recorded is null.",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "The hours: step (3600), times (Unix milliseconds, the start of each hour), names, values ([series][hour] bytes or null).",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "step": {
+           "type": "integer",
+           "description": "3600: one hour, in seconds."
+          },
+          "times": {
+           "type": "array",
+           "items": {
+            "type": "integer"
+           },
+           "description": "Hour start times, Unix milliseconds; 2,880 of them."
+          },
+          "names": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          },
+          "values": {
+           "type": "array",
+           "items": {
+            "type": "array",
+            "items": {
+             "type": [
+              "number",
+              "null"
+             ]
+            }
+           },
+           "description": "[series][hour] wire bytes; an hour with nothing recorded is null."
+          }
+         },
+         "required": [
+          "step",
+          "times",
+          "names",
+          "values"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/records": {
+   "get": {
+    "summary": "The newest flow records, a page at a time, over at most 24 hours.",
+    "parameters": [
+     {
+      "name": "range",
+      "in": "query",
+      "required": false,
+      "description": "Period ending now. The shared ranges up to 5d are accepted, but records cover at most the latest 24 hours: 48h, 3d, 4d and 5d are truncated to 24h. The response from/to give the effective window. Ignored when from and to are given.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "5m",
+        "15m",
+        "30m",
+        "1h",
+        "2h",
+        "4h",
+        "6h",
+        "8h",
+        "12h",
+        "18h",
+        "1d",
+        "24h",
+        "2d",
+        "48h",
+        "3d",
+        "4d",
+        "5d"
+       ]
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Start, Unix milliseconds; with to, a period within the last 8 days. A period longer than 24 hours is truncated to its latest 24 hours; the response from/to give the effective window.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "End, Unix milliseconds.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "f",
+      "in": "query",
+      "required": false,
+      "description": "Filters, JSON: [{\"f\": field, \"v\": value, \"neg\": bool}], fields ip, src, dst, port, proto, app, exporter; at most 20.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "dup",
+      "in": "query",
+      "required": false,
+      "description": "1 counts traffic reported by several devices once per device.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1"
+       ]
+      }
+     },
+     {
+      "name": "tz",
+      "in": "query",
+      "required": false,
+      "description": "The viewer's offset from UTC in minutes; days and hours are cut on that clock.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500, default 100.",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "Records to skip.",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The records and the effective window; rows is [] when empty.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Records"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/sources": {
+   "get": {
+    "summary": "Exporters by sFlow-header agent address, their sampling and losses, the accepted UDP source, listeners, interface check and blocklist.",
+    "responses": {
+     "200": {
+      "description": "Sources by sFlow-header agent address, plus stream.source_address; collections are [] when empty.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Sources"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false,
+    "security": [
+     {
+      "session": []
+     },
+     {
+      "token": []
+     },
+     {
+      "token_readonly": []
+     }
+    ]
+   }
+  },
+  "/resolve": {
+   "post": {
+    "summary": "Reverse DNS names of up to 500 addresses; addresses without one are left out.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "ips"
+        ],
+        "properties": {
+         "ips": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 500
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Address to name.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": false
+   }
+  },
+  "/cleanup": {
+   "get": {
+    "summary": "Stored data by exporter address, for the cleanup page (administrator).",
+    "responses": {
+     "200": {
+      "description": "Stored data by exporter address; exporters is [] when empty.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Cleanup"
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": true,
+    "description": "exporters[].exporter_address is the agent address in stored sFlow headers. stream.source_address is the separate accepted UDP source address. Reading and deleting both require the administrator."
+   },
+   "post": {
+    "summary": "Delete all flow history (administrator).",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "all",
+         "confirm"
+        ],
+        "properties": {
+         "all": {
+          "type": "boolean"
+         },
+         "confirm": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Deleted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "files": {
+           "type": "integer",
+           "description": "Hourly flow files deleted."
+          },
+          "bytes": {
+           "type": "integer",
+           "description": "Disk bytes freed."
+          },
+          "rows": {
+           "type": "integer",
+           "description": "Flow records deleted."
+          }
+         },
+         "required": [
+          "files",
+          "bytes",
+          "rows"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": true
+   }
+  },
+  "/cleanup/exporter": {
+   "post": {
+    "summary": "Delete one exporter address's stored data: flow records, summaries and hourly totals (administrator). The accepted UDP source is not changed.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "exporter",
+         "confirm"
+        ],
+        "properties": {
+         "exporter": {
+          "type": "string"
+         },
+         "confirm": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Deleted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "files": {
+           "type": "integer",
+           "description": "Hourly flow files deleted."
+          },
+          "bytes": {
+           "type": "integer",
+           "description": "Disk bytes freed."
+          },
+          "rows": {
+           "type": "integer",
+           "description": "Flow records deleted."
+          }
+         },
+         "required": [
+          "files",
+          "bytes",
+          "rows"
+         ]
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": true
+   }
+  },
+  "/cleanup/device": {
+   "post": {
+    "summary": "Free the accepted UDP source address (administrator): the next UDP source that sends sFlow takes its place. Stored data is kept.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "confirm"
+        ],
+        "properties": {
+         "confirm": {
+          "type": "boolean"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Freed. released is the address that had the place, absent when none had.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "released": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     },
+     "default": {
+      "description": "An error.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "x-admin-required": true
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "session": {
+    "type": "apiKey",
+    "in": "cookie",
+    "name": "t66s",
+    "description": "Set by POST /login."
+   },
+   "token": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "The read-write API token from the data directory's api-token file (the terminal view's .tui-token also works while the service runs). It may read and call the administrator data/device endpoints, but it is not a signed-in user: /me reports admin:false, local:true and token:\"read_write\", and password and user management require the signed-in administrator and a writable password file."
+   },
+   "token_readonly": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "The read-only API token from the data directory's api-token-readonly file, for handing to a monitoring system. GET only: a changing call is answered 403 read_only, and the administrator calls answer 403 not_admin, reading included. /me reports token:\"read_only\"."
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "error",
+     "message"
+    ],
+    "properties": {
+     "error": {
+      "type": "string",
+      "enum": [
+       "bad_request",
+       "bad_json",
+       "json_required",
+       "confirm_required",
+       "bad_dir",
+       "bad_exporter",
+       "bad_user",
+       "too_short",
+       "default",
+       "wrong_old",
+       "wrong_login",
+       "too_many_attempts",
+       "login",
+       "change_password",
+       "cross_origin",
+       "not_admin",
+       "read_only",
+       "fixed",
+       "exists",
+       "no_user",
+       "self",
+       "last_user",
+       "not_available",
+       "not_found",
+       "method_not_allowed",
+       "file",
+       "database_memory",
+       "database_storage"
+      ]
+     },
+     "message": {
+      "type": "string"
+     },
+     "kind": {
+      "type": "string",
+      "description": "With database_* codes: memory or storage."
+     }
+    }
+   },
+   "StreamStatus": {
+    "type": "object",
+    "properties": {
+     "enforced": {
+      "type": "boolean"
+     },
+     "configured": {
+      "type": "boolean"
+     },
+     "agent": {
+      "type": "string",
+      "description": "Legacy name for source_address: the accepted UDP source address, not the agent address in the sFlow header.",
+      "deprecated": true
+     },
+     "source_address": {
+      "type": "string",
+      "description": "The accepted UDP source address; empty until the first sFlow datagram is accepted."
+     },
+     "rejected_streams": {
+      "type": "integer"
+     },
+     "message": {
+      "type": "string"
+     },
+     "blocked": {
+      "type": "boolean",
+      "description": "True when the accepted UDP source address is on the blocklist, so nothing is received from it."
+     }
+    },
+    "required": [
+     "enforced",
+     "configured",
+     "agent",
+     "source_address",
+     "rejected_streams"
+    ],
+    "description": "The one-sender rule. Its address is the UDP source address."
+   },
+   "Status": {
+    "type": "object",
+    "properties": {
+     "version": {
+      "type": "string"
+     },
+     "build": {
+      "type": "string"
+     },
+     "tls": {
+      "type": [
+       "object",
+       "null"
+      ],
+      "properties": {
+       "self_signed": {
+        "type": "boolean"
+       },
+       "names": {
+        "type": [
+         "array",
+         "null"
+        ],
+        "items": {
+         "type": "string"
+        }
+       },
+       "fingerprint": {
+        "type": "string"
+       },
+       "expires": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "self_signed",
+       "names",
+       "fingerprint",
+       "expires"
+      ]
+     },
+     "now": {
+      "type": "integer",
+      "description": "Unix milliseconds."
+     },
+     "settle_s": {
+      "type": "number"
+     },
+     "demo": {
+      "type": "boolean"
+     },
+     "uptime": {
+      "type": "integer"
+     },
+     "records_per_sec": {
+      "type": "number"
+     },
+     "rows_per_sec": {
+      "type": "number"
+     },
+     "dropped": {
+      "type": "integer"
+     },
+     "dup_rows": {
+      "type": "integer"
+     },
+     "dedup_full": {
+      "type": "integer"
+     },
+     "counter_samples": {
+      "type": "integer"
+     },
+     "dropped_counters": {
+      "type": "integer"
+     },
+     "history_days": {
+      "type": "integer"
+     },
+     "write_errors": {
+      "type": "integer"
+     },
+     "implausible": {
+      "type": "integer"
+     },
+     "last_error": {
+      "type": "string"
+     },
+     "disk_bytes": {
+      "type": "integer"
+     },
+     "disk_free": {
+      "type": "integer"
+     },
+     "disk_need": {
+      "type": "integer"
+     },
+     "retention_days": {
+      "type": "integer"
+     },
+     "oldest": {
+      "type": "integer",
+      "description": "Unix milliseconds; non-positive when nothing is stored."
+     },
+     "guard_cut": {
+      "type": "integer"
+     },
+     "disk_short": {
+      "type": "boolean"
+     },
+     "hot_rows": {
+      "type": "integer"
+     },
+     "segments": {
+      "type": "integer"
+     },
+     "segment_rows": {
+      "type": "integer"
+     },
+     "dns_upstream": {
+      "type": "string"
+     },
+     "dns_queries": {
+      "type": "integer"
+     },
+     "waiting": {
+      "type": "object",
+      "properties": {
+       "reason": {
+        "type": "string"
+       },
+       "records": {
+        "type": "integer"
+       },
+       "seconds": {
+        "type": "integer"
+       },
+       "since": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "elapsed_sec": {
+        "type": "integer"
+       }
+      }
+     },
+     "source_warnings": {
+      "type": "integer"
+     },
+     "skewed": {
+      "type": "integer"
+     },
+     "go": {
+      "type": "string"
+     },
+     "sources": {
+      "type": "integer"
+     },
+     "listen": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "port": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name",
+        "port"
+       ]
+      }
+     },
+     "addrs": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "stream": {
+      "$ref": "#/components/schemas/StreamStatus"
+     }
+    },
+    "required": [
+     "version",
+     "build",
+     "tls",
+     "now",
+     "settle_s",
+     "demo",
+     "uptime",
+     "records_per_sec",
+     "rows_per_sec",
+     "dropped",
+     "dup_rows",
+     "dedup_full",
+     "counter_samples",
+     "dropped_counters",
+     "history_days",
+     "write_errors",
+     "implausible",
+     "last_error",
+     "disk_bytes",
+     "disk_free",
+     "disk_need",
+     "retention_days",
+     "oldest",
+     "guard_cut",
+     "disk_short",
+     "hot_rows",
+     "segments",
+     "segment_rows",
+     "dns_upstream",
+     "dns_queries",
+     "waiting",
+     "source_warnings",
+     "skewed",
+     "go",
+     "sources",
+     "listen",
+     "addrs",
+     "stream"
+    ]
+   },
+   "TopN": {
+    "type": "object",
+    "properties": {
+     "dim": {
+      "type": "string"
+     },
+     "rows": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "key": {
+         "type": "string"
+        },
+        "bytes": {
+         "type": "integer"
+        },
+        "wire": {
+         "type": "integer"
+        },
+        "pkts": {
+         "type": "integer"
+        },
+        "flows": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "key",
+        "bytes",
+        "wire",
+        "pkts",
+        "flows"
+       ]
+      }
+     }
+    },
+    "required": [
+     "dim",
+     "rows"
+    ]
+   },
+   "Records": {
+    "type": "object",
+    "properties": {
+     "rows": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "ts": {
+         "type": "integer",
+         "description": "Unix milliseconds."
+        },
+        "client": {
+         "type": "string"
+        },
+        "server": {
+         "type": "string"
+        },
+        "cport": {
+         "type": "integer"
+        },
+        "port": {
+         "type": "integer"
+        },
+        "proto": {
+         "type": "integer"
+        },
+        "app": {
+         "type": "string"
+        },
+        "wire": {
+         "type": "integer"
+        },
+        "pkts": {
+         "type": "integer"
+        },
+        "in_if": {
+         "type": "integer"
+        },
+        "out_if": {
+         "type": "integer"
+        },
+        "tcp_flags": {
+         "type": "integer"
+        },
+        "mult": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "ts",
+        "client",
+        "server",
+        "cport",
+        "port",
+        "proto",
+        "app",
+        "wire",
+        "pkts",
+        "in_if",
+        "out_if",
+        "tcp_flags",
+        "mult"
+       ]
+      }
+     },
+     "from": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Effective start after the 24-hour limit."
+     },
+     "to": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "limit": {
+      "type": "integer"
+     },
+     "offset": {
+      "type": "integer"
+     },
+     "more": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "rows",
+     "from",
+     "to",
+     "limit",
+     "offset",
+     "more"
+    ]
+   },
+   "Sources": {
+    "type": "object",
+    "properties": {
+     "sources": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "exporter": {
+         "type": "string",
+         "description": "Legacy name for agent_address."
+        },
+        "agent_address": {
+         "type": "string",
+         "description": "Agent address from the sFlow header; may differ from stream.source_address."
+        },
+        "proto": {
+         "type": "string"
+        },
+        "domain": {
+         "type": "integer"
+        },
+        "packets": {
+         "type": "integer"
+        },
+        "records": {
+         "type": "integer"
+        },
+        "lost_pct": {
+         "type": "number"
+        },
+        "lost_records": {
+         "type": "integer"
+        },
+        "transit_pct": {
+         "type": "number"
+        },
+        "drop_pct": {
+         "type": "number"
+        },
+        "sampling": {
+         "type": "string"
+        },
+        "sampling_state": {
+         "type": "string"
+        },
+        "effective": {
+         "type": "number"
+        },
+        "loss_comp": {
+         "type": "number"
+        },
+        "pending": {
+         "type": "integer"
+        },
+        "no_template": {
+         "type": "integer"
+        },
+        "templates": {
+         "type": "integer"
+        },
+        "counters": {
+         "type": "integer"
+        },
+        "decode_errors": {
+         "type": "integer"
+        },
+        "last_seen": {
+         "type": "string",
+         "format": "date-time"
+        },
+        "first_seen": {
+         "type": "string",
+         "format": "date-time"
+        },
+        "wait_step": {
+         "type": "string"
+        },
+        "clock_skew_ns": {
+         "type": "integer"
+        },
+        "template_info": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "dir_field": {
+         "type": "string"
+        },
+        "status": {
+         "type": "string",
+         "enum": [
+          "ok",
+          "warn",
+          "bad"
+         ]
+        },
+        "issues": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        },
+        "rec_per_sec": {
+         "type": "number"
+        },
+        "blocked": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "exporter",
+        "agent_address",
+        "proto",
+        "domain",
+        "packets",
+        "records",
+        "lost_pct",
+        "lost_records",
+        "transit_pct",
+        "drop_pct",
+        "sampling",
+        "sampling_state",
+        "pending",
+        "no_template",
+        "templates",
+        "counters",
+        "decode_errors",
+        "last_seen",
+        "clock_skew_ns",
+        "status",
+        "issues",
+        "rec_per_sec"
+       ]
+      }
+     },
+     "listeners": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "addr": {
+         "type": "string"
+        },
+        "proto": {
+         "type": "string"
+        },
+        "packets": {
+         "type": "integer"
+        },
+        "undecoded": {
+         "type": "integer"
+        },
+        "dropped": {
+         "type": "integer"
+        },
+        "panics": {
+         "type": "integer"
+        },
+        "rcvbuf": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "addr",
+        "proto",
+        "packets",
+        "undecoded",
+        "dropped",
+        "panics",
+        "rcvbuf"
+       ]
+      }
+     },
+     "stale": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "exporter": {
+         "type": "string",
+         "description": "Agent address from the sFlow header."
+        },
+        "proto": {
+         "type": "string"
+        },
+        "domain": {
+         "type": "integer"
+        },
+        "last_seen": {
+         "type": "string",
+         "format": "date-time"
+        },
+        "blocked": {
+         "type": "boolean"
+        }
+       },
+       "required": [
+        "exporter",
+        "proto",
+        "domain",
+        "last_seen"
+       ]
+      }
+     },
+     "stream": {
+      "$ref": "#/components/schemas/StreamStatus"
+     },
+     "ifaces": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "exporter": {
+         "type": "string",
+         "description": "Legacy name for agent_address."
+        },
+        "agent_address": {
+         "type": "string",
+         "description": "Agent address from the sFlow header."
+        },
+        "ifindex": {
+         "type": "integer"
+        },
+        "speed": {
+         "type": "integer"
+        },
+        "seconds": {
+         "type": "number"
+        },
+        "dev_in_bps": {
+         "type": "number"
+        },
+        "est_in_bps": {
+         "type": "number"
+        },
+        "dev_out_bps": {
+         "type": "number"
+        },
+        "est_out_bps": {
+         "type": "number"
+        },
+        "dev_in_pps": {
+         "type": "number"
+        },
+        "est_in_pps": {
+         "type": "number"
+        },
+        "dev_out_pps": {
+         "type": "number"
+        },
+        "est_out_pps": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "exporter",
+        "agent_address",
+        "ifindex",
+        "seconds",
+        "dev_in_bps",
+        "est_in_bps",
+        "dev_out_bps",
+        "est_out_bps",
+        "dev_in_pps",
+        "est_in_pps",
+        "dev_out_pps",
+        "est_out_pps"
+       ]
+      }
+     },
+     "blocked": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "address": {
+         "type": "string",
+         "description": "Blocked UDP source address."
+        },
+        "note": {
+         "type": "string"
+        },
+        "since": {
+         "type": "string",
+         "format": "date-time"
+        },
+        "dropped": {
+         "type": "integer"
+        }
+       },
+       "required": [
+        "address",
+        "since",
+        "dropped"
+       ]
+      }
+     }
+    },
+    "required": [
+     "sources",
+     "listeners",
+     "stale",
+     "stream",
+     "ifaces",
+     "blocked"
+    ]
+   },
+   "Cleanup": {
+    "type": "object",
+    "properties": {
+     "all": {
+      "type": "boolean"
+     },
+     "estimate": {
+      "type": "object",
+      "properties": {
+       "files": {
+        "type": "integer"
+       },
+       "bytes": {
+        "type": "integer"
+       },
+       "rows": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "files",
+       "bytes",
+       "rows"
+      ]
+     },
+     "disk_bytes": {
+      "type": "integer"
+     },
+     "oldest": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "exporters": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "exporter": {
+         "type": "string",
+         "description": "Legacy name for exporter_address."
+        },
+        "exporter_address": {
+         "type": "string",
+         "description": "Stored agent/exporter address from the sFlow header; deleting it does not change stream.source_address."
+        },
+        "rows": {
+         "type": "integer"
+        },
+        "wire": {
+         "type": "integer"
+        },
+        "last": {
+         "type": "string",
+         "format": "date-time"
+        }
+       },
+       "required": [
+        "exporter",
+        "exporter_address",
+        "rows",
+        "wire",
+        "last"
+       ]
+      }
+     },
+     "stream": {
+      "$ref": "#/components/schemas/StreamStatus"
+     }
+    },
+    "required": [
+     "all",
+     "estimate",
+     "disk_bytes",
+     "oldest",
+     "exporters"
+    ]
+   },
+   "Series": {
+    "type": "object",
+    "properties": {
+     "step": {
+      "type": "integer",
+      "description": "Bucket width in seconds."
+     },
+     "times": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "description": "Bucket start times, Unix milliseconds."
+     },
+     "names": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "type": "array",
+       "items": {
+        "type": [
+         "number",
+         "null"
+        ]
+       }
+      },
+      "description": "[series][bucket] rate. A bucket no minute of which has data recorded is null in every series: a gap, not zero."
+     },
+     "partial": {
+      "type": "boolean",
+      "description": "True when minutes of the period have no data, so totals over it do not cover the whole period."
+     },
+     "totals": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      },
+      "description": "Each series total over the range; only from /series."
+     },
+     "distinct": {
+      "type": "integer",
+      "description": "Distinct values there were; only from /series."
+     },
+     "settled_to": {
+      "type": "integer",
+      "description": "Unix milliseconds up to which the data is complete; absent when the whole range is settled."
+     },
+     "data_from": {
+      "type": "integer",
+      "description": "Unix milliseconds when stored data begins, when that is inside the range."
+     }
+    },
+    "required": [
+     "step",
+     "times",
+     "names",
+     "values",
+     "partial"
+    ]
+   }
+  }
+ }
+}

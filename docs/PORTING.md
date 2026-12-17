@@ -8,14 +8,20 @@ Faithful port, module by module; behaviour is defined by the Go code and gated b
 | internal/flow | src/flow.rs | done |
 | internal/packet | src/packet.rs | done |
 | internal/decode/sflow | src/decode.rs | done |
-| internal/collector | src/collector.rs, src/blocklist.rs | done (not yet compiled against tests) |
+| internal/collector | src/collector.rs, src/blocklist.rs | done |
 | internal/enrich | src/enrich.rs | done |
-| internal/pipeline | src/pipeline.rs | next |
-| internal/store | src/store/* | next: same DuckDB schema and file layout (traffic66.duckdb, raw/YYYY-MM-DD/*.parquet) so data dirs move both ways |
-| internal/auth, api, settings, tlscert, web | later | |
+| internal/pipeline | src/pipeline.rs | done |
+| internal/store | src/store/* | done: same DuckDB schema and file layout (traffic66.duckdb, raw/YYYY-MM-DD/*.parquet); data dirs move both ways (verified) |
+| internal/auth, api, settings, tlscert, web, dnsres, netif | src/auth.rs, src/api/*, src/settings.rs, src/tlscert.rs, src/web.rs, src/http.rs, src/dnsres.rs, src/netif.rs | done |
+| cmd/vyos-sflow (serve, passwd, version, help) | src/main.rs, src/goflag.rs | done; `tui` answers "not in this build yet" |
 | tui, sim | last | |
 
 Decisions
-- DuckDB via duckdb-rs bundled (DuckDB 2.0.1; Go has 1.5.6). Newer reads older files.
+- DuckDB via duckdb-rs bundled, pinned to DuckDB 1.5.6 (`=1.10506.1`), the version the Go build links: approx_count_distinct estimates and the database file format then match exactly, so a data directory moves both ways. 2.0.1 gave different `distinct` estimates in /series.
 - Times: SystemTime everywhere; Go JSON time format in src/timefmt.rs; log lines in Go's format (src/logx.rs) because tests read the log.
 - Error text shaped like Go's (src/goerr.rs) where API or log carries it.
+
+Verify status (vyos-sflow-verify, release build, against Go main 057f951)
+- L1 black-box and behaviour, L2 contract 15/15, L3 differential (synthetic + malformed corpus), L4 malformed 12/12, L5 upgrade from 1.5.14 (data, answers, retention matrix), L6 resources 5/5, L7 security 15/15: all pass.
+- Also checked: a data directory written by this build opens in Go main with the same answers.
+- Not run here: real router captures, TUI/browser/installed-service/VyOS VM lifecycle, G-025 expiry (needs a disposable root host).
