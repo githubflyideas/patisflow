@@ -3,6 +3,7 @@ mod auth;
 mod blocklist;
 mod collector;
 mod decode;
+mod dnsptr;
 mod dnsres;
 mod enrich;
 mod flow;

@@ -25,3 +25,9 @@ Verify status (vyos-sflow-verify, release build, against Go main 057f951)
 - L1 black-box and behaviour, L2 contract 15/15, L3 differential (synthetic + malformed corpus), L4 malformed 12/12, L5 upgrade from 1.5.14 (data, answers, retention matrix), L6 resources 5/5, L7 security 15/15: all pass.
 - Also checked: a data directory written by this build opens in Go main with the same answers.
 - Not run here: real router captures, TUI/browser/installed-service/VyOS VM lifecycle, G-025 expiry (needs a disposable root host).
+
+Release build (scripts/release.sh)
+- Static binary: `RUSTFLAGS="-C target-feature=+crt-static"` on x86_64-unknown-linux-gnu links glibc and libstdc++ in, like the Go release's `-static`. A dynamic build needed GLIBC_2.38, newer than Debian 12 / VyOS (2.36).
+- Reverse DNS is a pure resolver (src/dnsptr.rs: /etc/hosts, then PTR to the resolv.conf servers, TCP on truncation), as Go's netgo build does, so nothing needs NSS at run time.
+- Artifacts match the Go CI's: `vyos-sflow-VERSION-linux-amd64/` (binary, packaging/, docs/), the .tar.gz owned by 0/0, the .run self-installer, SHA256SUMS. packaging/ and scripts/build-self-installer.sh are the Go repo's, unchanged.
+- README, LICENSE and notices are copied when the repository has them; it has none yet (licence for the public release not decided).
