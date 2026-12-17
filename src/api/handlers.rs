@@ -568,7 +568,7 @@ impl Server {
         }
         let mut resp = Response::new(200);
         resp.set("Content-Type", "application/x-pem-file");
-        resp.set("Content-Disposition", "attachment; filename=\"vyos-sflow.crt\"");
+        resp.set("Content-Disposition", "attachment; filename=\"patiflow.crt\"");
         resp.body = out;
         resp
     }

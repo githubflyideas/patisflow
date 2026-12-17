@@ -224,7 +224,7 @@ pub fn delete(dir: &str, user: &str) -> Result<(), String> {
 
 fn write(dir: &str, entries: &[Entry], admin: &str) -> Result<(), String> {
     let mut b = String::new();
-    b.push_str("# vyos-sflow login, one user per line; change with: vyos-sflow passwd\n");
+    b.push_str("# patiflow login, one user per line; change with: patiflow passwd\n");
     b.push_str(ADMIN_MARK);
     b.push_str(admin);
     b.push('\n');

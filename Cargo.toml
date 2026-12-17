@@ -1,6 +1,9 @@
 [package]
-name = "vyos-sflow"
+name = "patiflow"
 version = "1.3.6"
+license = "AGPL-3.0-only"
+description = "Rust port of vyos-sflow 1.3.6: local sFlow collection and traffic analysis"
+repository = "https://github.com/githubflyideas/patiflow"
 edition = "2024"
 
 [dependencies]

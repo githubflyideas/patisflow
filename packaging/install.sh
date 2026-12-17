@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# vyos-sflow v1.3.6: offline install/upgrade; never downloads or executes input.
+# patiflow v1.3.6: offline install/upgrade; never downloads or executes input.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$here/common.sh"
@@ -16,7 +16,7 @@ done
 [[ -z $environment || ( -f $environment && ! -L $environment ) ]] || fail '--environment must be a regular file'
 [[ -f $binary && -s $binary ]] || fail '--binary must be a nonempty regular file'
 setup_root
-files=(common.sh install.sh uninstall.sh vyos-sflow.service vyos-sflow-ready.service service.env.example)
+files=(common.sh install.sh uninstall.sh patiflow.service patiflow-ready.service service.env.example)
 for file in "${files[@]}"; do
     [[ -f $here/$file ]] || fail "Missing package file: $file"
     safe_path "$base/packaging/$file"
@@ -30,14 +30,14 @@ elif [[ ! -e $base/service.env ]]; then
 fi
 ensure_account
 was_active=false
-if [[ -z $root ]] && systemctl is-active --quiet vyos-sflow.service; then
-    systemctl stop vyos-sflow.service
+if [[ -z $root ]] && systemctl is-active --quiet patiflow.service; then
+    systemctl stop patiflow.service
     was_active=true
 fi
-if [[ -f $base/bin/vyos-sflow ]]; then
-    atomic_install "$base/bin/vyos-sflow" "$base/bin/vyos-sflow.previous" 0755
+if [[ -f $base/bin/patiflow ]]; then
+    atomic_install "$base/bin/patiflow" "$base/bin/patiflow.previous" 0755
 fi
-atomic_install "$binary" "$base/bin/vyos-sflow" 0755
+atomic_install "$binary" "$base/bin/patiflow" 0755
 for file in "${files[@]}"; do
     mode=0644; [[ $file != *.sh ]] || mode=0755
     atomic_install "$here/$file" "$base/packaging/$file" "$mode"
@@ -48,11 +48,11 @@ rm -f -- "$base/packaging/restore.sh"
 install_unit
 if [[ -z $root ]]; then
     systemctl daemon-reload
-    systemctl enable vyos-sflow.service
+    systemctl enable patiflow.service
     if "$was_active"; then
-        systemctl start vyos-sflow.service
-        systemctl is-active --quiet vyos-sflow.service || fail 'Updated service is not active; inspect journal'
+        systemctl start patiflow.service
+        systemctl is-active --quiet patiflow.service || fail 'Updated service is not active; inspect journal'
     fi
 fi
-printf 'Installed vyos-sflow v1.3.6. Existing environment and data retained.\n'
-printf 'Start vyos-sflow.service when ready. First login requires a password change; existing credentials are never reset.\n'
+printf 'Installed patiflow v1.3.6. Existing environment and data retained.\n'
+printf 'Start patiflow.service when ready. First login requires a password change; existing credentials are never reset.\n'

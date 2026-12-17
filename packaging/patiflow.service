@@ -1,18 +1,18 @@
 [Unit]
-Description=vyos-sflow collector and analysis (1.3.6)
-Requires=vyos-sflow-ready.service
-After=network.target vyos-sflow-ready.service
-RequiresMountsFor=/config/vyos-sflow/data
+Description=patiflow collector and analysis (1.3.6)
+Requires=patiflow-ready.service
+After=network.target patiflow-ready.service
+RequiresMountsFor=/config/patiflow/data
 StartLimitIntervalSec=60
 StartLimitBurst=3
 
 [Service]
 Type=simple
-User=vyos-sflow
-Group=vyos-sflow
-EnvironmentFile=/config/vyos-sflow/service.env
-ExecStart=/config/vyos-sflow/bin/vyos-sflow serve
-WorkingDirectory=/config/vyos-sflow/data
+User=patiflow
+Group=patiflow
+EnvironmentFile=/config/patiflow/service.env
+ExecStart=/config/patiflow/bin/patiflow serve
+WorkingDirectory=/config/patiflow/data
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=90s
@@ -30,7 +30,7 @@ LockPersonality=true
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-ReadWritePaths=/config/vyos-sflow/data
+ReadWritePaths=/config/patiflow/data
 MemoryHigh=768M
 MemoryMax=1G
 TasksMax=64

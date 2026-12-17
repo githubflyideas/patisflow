@@ -13,17 +13,17 @@ while (($#)); do
 done
 setup_root
 if [[ -z $root && -f $unit ]]; then
-    systemctl stop vyos-sflow.service
-    systemctl disable vyos-sflow.service
+    systemctl stop patiflow.service
+    systemctl disable patiflow.service
 fi
 if [[ -z $root && -f $ready_unit ]]; then
-    systemctl stop vyos-sflow-ready.service
+    systemctl stop patiflow-ready.service
 fi
-rm -f -- "$unit" "$ready_unit" "$base/bin/vyos-sflow" "$base/bin/vyos-sflow.previous"
+rm -f -- "$unit" "$ready_unit" "$base/bin/patiflow" "$base/bin/patiflow.previous"
 # Remove only known product files, never recursively remove operator content.
-for file in common.sh install.sh restore.sh uninstall.sh vyos-sflow.service vyos-sflow-ready.service service.env.example; do
+for file in common.sh install.sh restore.sh uninstall.sh patiflow.service patiflow-ready.service service.env.example; do
     safe_path "$base/packaging/$file"
     rm -f -- "$base/packaging/$file"
 done
 if [[ -z $root ]]; then systemctl daemon-reload; fi
-printf 'Uninstalled vyos-sflow. Data, environment, account and operator drop-ins retained.\n'
+printf 'Uninstalled patiflow. Data, environment, account and operator drop-ins retained.\n'
