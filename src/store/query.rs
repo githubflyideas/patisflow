@@ -268,8 +268,7 @@ pub struct Series {
     pub step: i64,
     pub times: Vec<i64>,
     pub names: Vec<String>,
-    pub values: Vec<Vec<Option<f64>>>,
-    pub partial: bool,
+    pub values: Vec<Vec<f64>>,
     pub totals: Vec<f64>,
     pub distinct: i64,
     pub settled_to: i64,
@@ -284,9 +283,8 @@ impl Series {
         m.insert("names".into(), json!(self.names));
         m.insert(
             "values".into(),
-            serde_json::Value::Array(self.values.iter().map(|s| serde_json::Value::Array(s.iter().map(|v| v.map(num).unwrap_or(serde_json::Value::Null)).collect())).collect()),
+            serde_json::Value::Array(self.values.iter().map(|s| serde_json::Value::Array(s.iter().map(|v| num(*v)).collect())).collect()),
         );
-        m.insert("partial".into(), json!(self.partial));
         if !self.totals.is_empty() {
             m.insert("totals".into(), serde_json::Value::Array(self.totals.iter().map(|v| num(*v)).collect()));
         }
@@ -443,7 +441,7 @@ pub(crate) fn bucket_count(start: i64, to: i64, step: i64) -> i64 {
 
 /// A bucket size giving at most 360 points.
 pub fn step_for(span: i64) -> i64 {
-    for s in [tm::MIN, 5 * tm::MIN, 15 * tm::MIN, 30 * tm::MIN, tm::HOUR, 3 * tm::HOUR, 6 * tm::HOUR, 24 * tm::HOUR] {
+    for s in [tm::MIN, 5 * tm::MIN, 15 * tm::MIN, tm::HOUR, 3 * tm::HOUR, 6 * tm::HOUR, 24 * tm::HOUR] {
         if span / s <= 360 {
             return s;
         }
@@ -457,13 +455,14 @@ pub(crate) fn bucket_index(t: i64, start: i64, step: i64) -> i64 {
 }
 
 impl Store {
-    /// Summaries answer only unfiltered, complete hourly windows: over six
-    /// hours long, or older than the flow records.
+    /// Summaries answer only unfiltered, complete hourly windows. Never
+    /// widen an explicit range or read an older bucket beyond the allowed
+    /// query window.
     pub(crate) fn rollup_ok(&self, q: &Query, _hosts: bool) -> bool {
         !q.include_dup
             && q.filters.is_empty()
-            && (q.span() > 6 * tm::HOUR || q.to < (self.opt.now)() - super::RECORD_DAYS * tm::DAY)
-            && !self.unsummarised_overlap(q.from, q.to)
+            && q.span() > 6 * tm::HOUR
+            && self.summaries_ok(q)
             && q.from == tm::trunc(q.from, tm::HOUR)
             && q.to == tm::trunc(q.to, tm::HOUR)
     }
@@ -474,9 +473,9 @@ impl Store {
 
     pub fn top_n_by(&self, q: &Query, dim: &str, mut limit: i64, by: &str, asc: bool) -> R<Vec<TopRow>> {
         let (expr, rollup) = match dim {
-            "host" => ("unnest(list_distinct([client, server]))", "host"),
-            "client" => ("client", "client"),
-            "server" => ("server", "server"),
+            "host" => ("unnest(list_distinct([client, server]))", ""),
+            "client" => ("client", ""),
+            "server" => ("server", ""),
             "app" => ("app", "app"),
             "proto" => ("CAST(proto AS VARCHAR)", "proto"),
             _ => return Err(format!("unknown dimension {}", crate::goquote::q(dim))),
@@ -489,13 +488,6 @@ impl Store {
             limit = 66;
         }
         let direction = if asc { "ASC" } else { "DESC" };
-        let rok = self.rollup_ok(q, false);
-        if q.span() > super::RECORD_DAYS * 24 * tm::HOUR && !rok {
-            if q.filters.is_empty() && !q.include_dup && q.from == tm::trunc(q.from, tm::HOUR) && q.to == tm::trunc(q.to, tm::HOUR) && self.unsummarised_overlap(q.from, q.to) {
-                return Err(format!("the hourly summaries for part of this range may still hold a deleted device's traffic from before summaries were kept per device; choose a range within {} hours, or one outside that device's hours", super::RECORD_DAYS * 24));
-            }
-            return Err(format!("ranges over {} hours are answered from the hourly summaries: whole hours, no filters", super::RECORD_DAYS * 24));
-        }
         let (whr, mut args) = q.where_()?;
         let src = self.source(q.from, q.to);
         let mut inner = format!("SELECT {expr} AS k, bytes, wire, pkts, flows FROM {src} WHERE {whr}");
@@ -504,17 +496,9 @@ impl Store {
             let a = args.clone();
             args.extend(a);
         }
-        if rok {
-            if dim == "host" {
-                inner = "SELECT ip AS k, bytes, wire, pkts, flows FROM r_host WHERE ts>=? AND ts<?".into();
-                args = vec![ts(q.from), ts(q.to)];
-            } else if dim == "client" || dim == "server" {
-                inner = "SELECT ip AS k, bytes, wire, pkts, flows FROM r_host WHERE ts>=? AND ts<? AND role=?".into();
-                args = vec![ts(q.from), ts(q.to), Value::BigInt(if dim == "client" { 1 } else { 2 })];
-            } else {
-                inner = "SELECT val AS k, bytes, wire, pkts, flows FROM r_dim WHERE ts>=? AND ts<? AND dim=?".into();
-                args = vec![ts(q.from), ts(q.to), Value::Text(rollup.into())];
-            }
+        if !rollup.is_empty() && self.rollup_ok(q, false) {
+            inner = "SELECT val AS k, bytes, wire, pkts, flows FROM r_dim WHERE ts>=? AND ts<? AND dim=?".into();
+            args = vec![ts(q.from), ts(q.to), Value::Text(rollup.into())];
         }
         let clamp = |c: &str| format!("coalesce(CAST(CASE WHEN {c} > {MAXU} THEN {MAXU} ELSE {c} END AS UBIGINT),0)");
         let short = match order {
@@ -572,12 +556,12 @@ impl Store {
         let mut se = Series { step: step / tm::SEC, names: names.clone(), ..Default::default() };
         se.settled_to = unsettled_mark(settled, q.to);
         let data_from = self.data_start();
+        se.data_from = data_from_mark(start, data_from);
         se.times = Vec::with_capacity(n.max(0) as usize);
         for i in 0..n {
             se.times.push(tm::milli(start + i * step));
         }
         let mut vals = vec![vec![0.0f64; n.max(0) as usize]; names.len()];
-        let mut present = vec![false; n.max(0) as usize];
         for (t, app, v) in pts {
             let ti = bucket_index(t, start, step);
             if ti < 0 || ti >= n {
@@ -588,32 +572,20 @@ impl Store {
                 None => idx["__other__"],
             };
             vals[si][ti as usize] += v * 8.0 / bucket_secs(start, ti, step, q.to, data_from);
-            present[ti as usize] = true;
         }
-        self.finish_values(&mut se, q, start, step, rollup, vals, present)?;
+        se.values = vals;
         Ok(se)
     }
 
     pub fn total_series(&self, q: &Query) -> R<Series> {
         let se = self.series_by_app(q, 1 << 30)?;
-        let mut tot: Vec<Option<f64>> = vec![None; se.times.len()];
+        let mut tot = vec![0.0f64; se.times.len()];
         for v in &se.values {
             for (i, x) in v.iter().enumerate() {
-                if let Some(x) = x {
-                    *tot[i].get_or_insert(0.0) += *x;
-                }
+                tot[i] += *x;
             }
         }
-        Ok(Series {
-            step: se.step,
-            times: se.times,
-            names: vec!["total".into()],
-            values: vec![tot],
-            settled_to: se.settled_to,
-            data_from: se.data_from,
-            partial: se.partial,
-            ..Default::default()
-        })
+        Ok(Series { step: se.step, times: se.times, names: vec!["total".into()], values: vec![tot], ..Default::default() })
     }
 
     pub fn totals(&self, q: &Query) -> R<Totals> {

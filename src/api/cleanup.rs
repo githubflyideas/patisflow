@@ -1,4 +1,4 @@
-//! Deleting flow history, one device's data, and releasing the device.
+//! Deleting flow history and one device's flow records.
 
 use super::{api_error, audit, fail, parse_url, write_json, Ctx, Server};
 use crate::http::{Request, Response};
@@ -159,42 +159,17 @@ impl Server {
         }
         let all = self.store.purge_size_before(tm::ZERO);
         let u = self.store.usage();
-        let exps = self.store.stored_exporters().unwrap_or_default();
+        let exps = match self.store.stored_exporters() {
+            Ok(Some(v)) => Value::Array(v.iter().map(|e| e.json()).collect()),
+            _ => Value::Null,
+        };
         write_json(
             200,
-            &json!({"all": true, "estimate": all.json(), "disk_bytes": u.disk_bytes, "oldest": crate::timefmt::json_utc(tm::to_sys(u.oldest)),
-                "exporters": exps.iter().map(|e| e.json()).collect::<Vec<_>>(), "stream": self.col.stream_status().json()}),
+            &json!({"all": true, "estimate": all.json(), "disk_bytes": u.disk_bytes, "oldest": crate::timefmt::json_utc(tm::to_sys(u.oldest)), "exporters": exps}),
         )
     }
 
-    pub(super) fn post_release_device(&self, r: &Request, c: &Ctx) -> Response {
-        let _g = self.cleanup_mu.lock().unwrap();
-        if media_type(&r.header("Content-Type")).0 != "application/json" {
-            return api_error(400, "json_required");
-        }
-        let b = if r.body.len() > 1024 { &r.body[..1024] } else { &r.body[..] };
-        let confirm = jsonx::decode_first(b).and_then(|v| {
-            jsonx::want_object(&v)?;
-            jsonx::bool_field(&v, "confirm")
-        });
-        if !matches!(confirm, Ok(true)) {
-            return api_error(400, "confirm_required");
-        }
-        let was = match self.col.release() {
-            Ok(w) => w,
-            Err(e) => return fail(&e),
-        };
-        let mut out = serde_json::Map::new();
-        if let Some(a) = was {
-            let s = crate::netaddr::fmt(a);
-            out.insert("released".into(), s.clone().into());
-            audit(r, c, "accepted UDP source released", &[("source_address", s)]);
-        }
-        write_json(200, &Value::Object(out))
-    }
-
     pub(super) fn post_cleanup(&self, r: &Request, c: &Ctx) -> Response {
-        let _g = self.cleanup_mu.lock().unwrap();
         if let Err(e) = validate_cleanup_request(r) {
             return fail(&e);
         }
@@ -213,7 +188,6 @@ impl Server {
     }
 
     pub(super) fn post_purge_exporter(&self, r: &Request, c: &Ctx) -> Response {
-        let _g = self.cleanup_mu.lock().unwrap();
         if media_type(&r.header("Content-Type")).0 != "application/json" {
             return api_error(400, "json_required");
         }
@@ -230,20 +204,13 @@ impl Server {
         let a = crate::netaddr::unmap(a);
         let s = crate::netaddr::fmt(a);
         let disk = self.store.usage().disk_bytes;
-        self.col.begin_exporter_purge(a);
-        self.pipe.begin_exporter_purge(&s);
         let res = self.pipe.purge_exporter(&s);
-        self.pipe.end_exporter_purge(&s);
-        if res.is_ok() {
-            self.drop_src_rates(&format!("{}|", s));
-        }
-        self.col.finish_exporter_purge(a, res.is_ok());
         let mut done = match res {
             Ok(d) => d,
             Err(e) => return fail(&e),
         };
         done.bytes = (disk - self.store.usage().disk_bytes).max(0);
-        audit(r, c, "exporter flow records deleted", &[("exporter", s), ("records", done.rows.to_string())]);
+        audit(r, c, "device flow records deleted", &[("exporter", s), ("records", done.rows.to_string())]);
         write_json(200, &done.json())
     }
 }

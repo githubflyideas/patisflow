@@ -1,5 +1,5 @@
 //! Reverse DNS for the address lists in the UI: cached, rate limited and
-//! bounded in concurrency, through the system resolver.
+//! bounded in concurrency, through /etc/hosts and the resolv.conf servers.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -25,16 +25,9 @@ pub struct Resolver {
     pub skipped: AtomicU64,
 }
 
-/// getnameinfo with NI_NAMEREQD: the PTR name, or nothing.
+/// The name for ip within Go's 3-second lookup budget.
 fn reverse(ip: IpAddr) -> Option<String> {
-    let sa = socket2::SockAddr::from(std::net::SocketAddr::new(ip, 0));
-    let mut host = [0 as libc::c_char; 1025];
-    let rc = unsafe { libc::getnameinfo(sa.as_ptr() as *const libc::sockaddr, sa.len(), host.as_mut_ptr(), host.len() as libc::socklen_t, std::ptr::null_mut(), 0, libc::NI_NAMEREQD) };
-    if rc != 0 {
-        return None;
-    }
-    let s = unsafe { std::ffi::CStr::from_ptr(host.as_ptr()) }.to_string_lossy().into_owned();
-    Some(s.trim_end_matches('.').to_string())
+    crate::dnsptr::reverse(ip, Duration::from_secs(3))
 }
 
 impl Resolver {

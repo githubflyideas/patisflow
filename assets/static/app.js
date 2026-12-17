@@ -3,7 +3,7 @@
 
 // ------------------------------------------------------------ i18n
 // Ordered by total number of speakers (Ethnologue).
-const LANGS = [['en','English'],['zh','简体中文'],['hi','हिन्दी'],['es','Español'],['ar','العربية'],['fr','Français'],
+const LANGS = [['en','English'],['zh','中文'],['hi','हिन्दी'],['es','Español'],['ar','العربية'],['fr','Français'],
   ['bn','বাংলা'],['pt','Português'],['ru','Русский'],['id','Bahasa Indonesia'],['ur','اردو'],['de','Deutsch'],['ja','日本語'],['vi','Tiếng Việt'],['ko','한국어']];
 const RTL = new Set(['ar', 'ur']);
 let LANG = 'en', DICT = {}, EN = {};
@@ -103,17 +103,13 @@ const COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)',
 const color = (i, key) => key === '__other__' || i >= COLORS.length ? OTHER : COLORS[i];
 const OTHER = 'var(--other)';
 const appLabel = a => a === '__other__' ? t('other') : a;
-// a chart over months is a chart of days: no times of day in it
-const LONG = 60 * 864e5;
 function fmtTime(ms, span) {
   const d = new Date(ms);
-  if (span > LONG) return new Intl.DateTimeFormat(LANG, {year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'short'}).format(d);
   if (span > 36 * 3600e3) return new Intl.DateTimeFormat(LANG, {month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}).format(d);
   return new Intl.DateTimeFormat(LANG, {hour: '2-digit', minute: '2-digit'}).format(d);
 }
 function fmtAxisTime(ms, span) {
   const d = new Date(ms);
-  if (span > LONG) return new Intl.DateTimeFormat(LANG, {month: 'short'}).format(d);
   if (span > 36 * 3600e3) return new Intl.DateTimeFormat(LANG, {month: 'numeric', day: 'numeric'}).format(d);
   return new Intl.DateTimeFormat(LANG, {hour: '2-digit', minute: '2-digit'}).format(d);
 }
@@ -166,13 +162,13 @@ const status = (kind, text) => `<span class="st ${kind}">${ICON[kind]}${esc(text
 const bar = (x, max, col) => `<div class="sb"><span style="width:${Math.max(1.5, max > 0 ? x / max * 100 : 0)}%${col ? ';background:' + col : ''}"></span></div>`;
 
 
-const VIEWS = ['overview', 'topn', 'records', 'history', 'sources', 'account', 'cleanup', 'help'];
+const VIEWS = ['overview', 'topn', 'records', 'sources', 'account', 'cleanup', 'help'];
 const DIMS = ['host', 'app', 'proto'];
-const RANGES = ['15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '18h', '1d', '2d'];
+const RANGES = ['15m', '30m', '1h', '6h', '12h', '24h', '48h'];
 // the buttons say M, H, D: short in every language; the full name in the
 // viewer's language is the tooltip and what a screen reader says
-const RANGE_SHORT = {'15m': '15M', '30m': '30M', '1h': '1H', '2h': '2H', '4h': '4H', '6h': '6H', '8h': '8H', '12h': '12H', '18h': '18H', '1d': '1D', '2d': '2D'};
-const REFRESH_MS = {'15m': 20000, '30m': 30000, '1h': 30000, '2h': 30000, '4h': 60000, '6h': 60000, '8h': 60000, '12h': 60000, '18h': 60000, '1d': 60000, '2d': 300000};
+const RANGE_SHORT = {'15m': '15M', '30m': '30M', '1h': '1H', '6h': '6H', '12h': '12H', '24h': '1D', '48h': '2D'};
+const REFRESH_MS = {'15m': 20000, '30m': 30000, '1h': 30000, '6h': 60000, '12h': 60000, '24h': 60000, '48h': 300000};
 const LIVE_VIEWS = new Set(['overview', 'topn', 'records', 'sources']);
 const state = {v: 'overview', r: '1h', dim: 'host', f: [], od: '', tm: 'talkers', ip: ''};
 function readHash() {
@@ -190,7 +186,7 @@ function writeHash(push) {
  if (push && h !== location.hash) history.pushState(null, '', h); else history.replaceState(null, '', h);
 }
 let clockSkew = 0, waiting = null, setup = null;
-const spanMs = () => ({'15m': 9e5, '30m': 18e5, '1h': 36e5, '2h': 72e5, '4h': 144e5, '6h': 216e5, '8h': 288e5, '12h': 432e5, '18h': 648e5, '1d': 864e5, '2d': 1728e5})[state.r];
+const spanMs = () => ({'15m': 9e5, '30m': 18e5, '1h': 36e5, '6h': 216e5, '12h': 432e5, '24h': 864e5, '48h': 1728e5})[state.r];
 const rangeLabel = () => t('range.' + state.r);
 function renderRange() {
  $('#range').innerHTML = RANGES.map(r => `<button data-r="${r}" aria-pressed="${r === state.r}" title="${esc(t('range.' + r))}" aria-label="${esc(RANGE_SHORT[r] + ' (' + t('range.' + r) + ')')}">${RANGE_SHORT[r]}</button>`).join('');
@@ -239,14 +235,6 @@ function niceMax(m) {
 // axis: the smallest interval that gives at most max labels.
 function axisTicks(from, to, max, span) {
   const M = 6e4, D = 864e5;
-  // over months: the first of a month, every one, two or three months
-  if (span > LONG) {
-    const out = [], d = new Date(from);
-    d.setHours(0, 0, 0, 0); d.setDate(1); if (d.getTime() < from) d.setMonth(d.getMonth() + 1);
-    const every = [1, 2, 3].find(k => (to - from) / (k * 30.4 * D) <= max) || 3;
-    for (; d.getTime() <= to && out.length < 50; d.setMonth(d.getMonth() + every)) out.push(d.getTime());
-    return out;
-  }
   const iv = [M, 2 * M, 5 * M, 10 * M, 15 * M, 30 * M, 60 * M, 120 * M, 180 * M, 360 * M, 720 * M, D, 2 * D, 5 * D, 7 * D, 10 * D, 15 * D];
   const fine = span > 36 * 3600e3 ? iv.filter(v => v >= D) : iv; // day labels only once a day
   const I = fine.find(v => (to - from) / v <= max) || fine[fine.length - 1];
@@ -263,10 +251,7 @@ function axisTicks(from, to, max, span) {
 // dataFrom is when the stored data begins: the buckets that end before it
 // are left out (a gap), not drawn as traffic of zero. Lines marked keep
 // (a baseline from another day, device counters) are not cut.
-// edges: the thin surface-coloured line between stacked layers; a chart of
-// hundreds of narrow points turns to mud with it on a phone, so it can go.
-// tipTime, when given, writes the time at the head of the tooltip (HTML).
-function tsChart(el, {times, areas = [], lines = [], fmtY = fmtAxisBps, fmtV = fmtBps, settledTo = 0, dataFrom = 0, empty = '', edges = true, tipTime = null}) {
+function tsChart(el, {times, areas = [], lines = [], fmtY = fmtAxisBps, fmtV = fmtBps, settledTo = 0, dataFrom = 0, empty = ''}) {
   const stepMs = times && times.length > 1 ? times[1] - times[0] : 0;
   if (dataFrom && times) {
     const cut = d => (d || []).map((v, i) => times[i] + stepMs <= dataFrom ? null : v);
@@ -316,7 +301,7 @@ function tsChart(el, {times, areas = [], lines = [], fmtY = fmtAxisBps, fmtV = f
       };
       for (let i = 0; i < stackTo; i++) { if (cum[k][i] == null) flush(); else seg.push(i); }
       flush();
-      s += `<path d="${paths}" fill="${a.color}" fill-opacity=".88"${edges ? ' stroke="var(--surface)" stroke-width="1"' : ''}/>`;
+      s += `<path d="${paths}" fill="${a.color}" fill-opacity=".88" stroke="var(--surface)" stroke-width="1"/>`;
     });
     lines.forEach(l => {
       let d = '', pen = false, area = '', seg = [];
@@ -355,11 +340,10 @@ function tsChart(el, {times, areas = [], lines = [], fmtY = fmtAxisBps, fmtV = f
       let fx = (e.clientX - r.left - L) / (W - L - R); if (rtl) fx = (W - R - (e.clientX - r.left)) / (W - L - R);
       const i = Math.max(0, Math.min(n - 1, Math.round(fx * (n - 1))));
       xh.setAttribute('x1', x(i)); xh.setAttribute('x2', x(i)); xh.style.display = '';
-      let h = `<div class="t">${tipTime ? tipTime(times[i]) : fmtTime(times[i], span)}${settledTo && times[i] + (n > 1 ? times[1] - times[0] : 0) > settledTo ? ` <span class="muted">· ${esc(t('ch.unsettled'))}</span>` : ''}</div>`, tot = 0, any = false;
+      let h = `<div class="t">${fmtTime(times[i], span)}${settledTo && times[i] + (n > 1 ? times[1] - times[0] : 0) > settledTo ? ` <span class="muted">· ${esc(t('ch.unsettled'))}</span>` : ''}</div>`, tot = 0, any = false;
       [...areas].reverse().forEach(a => { const v = a.data[i]; if (v == null || v < 0) return; any = true; tot += v; h += `<div class="r"><span><i style="background:${a.color}"></i>${esc(a.name)}</span><b>${fmtV(v)}</b></div>`; });
       if (any && areas.length > 1) h += `<div class="r tot"><span>${t('total')}</span><span>${fmtV(tot)}</span></div>`;
-      lines.forEach(l => { const v = l.data[i]; if (v == null || v < 0) return; any = true; h += `<div class="r"><span><i style="background:${l.color}"></i>${esc(l.name)}</span><b>${fmtV(v)}</b></div>`; });
-      if (!any) h += `<div class="r"><span class="muted">${esc(t('ch.nodata'))}</span></div>`;
+      lines.forEach(l => { const v = l.data[i]; if (v == null || v < 0) return; h += `<div class="r"><span><i style="background:${l.color}"></i>${esc(l.name)}</span><b>${fmtV(v)}</b></div>`; });
       showTip(e, h);
     };
     hit.onmouseleave = () => { xh.style.display = 'none'; hideTip(); };
@@ -496,9 +480,6 @@ views.help = async (el) => {
 // "exp/2196,exp/2204" as "exp / 2196 + 2204"
 const ifaceList = v => { const by = {}; for (const one of v.split(',')) { const i = one.lastIndexOf('/'); (by[one.slice(0, i)] ||= []).push(one.slice(i + 1)); } return Object.entries(by).map(([e, ix]) => e + ' / ' + ix.join(' + ')).join(', '); };
 const dimLabel = d => t(d === 'app' ? 'col.service' : d === 'host' ? 'kpi.hosts' : 'col.proto');
-// totals and rankings over a period with minutes of no data are marked
-// partial, so they are not read as covering the whole period
-const partialBadge = p => p ? ` <span class="partial">${esc(t('data.partial'))}</span>` : '';
 function drawSeries(el, series) {
  series = series || {times: [], names: [], values: []};
  tsChart(el, {times: series.times || [], areas: (series.names || []).map((n,i) => ({name: appLabel(n), color: color(i,n), data: series.values[i]})), settledTo: series.settled_to, dataFrom: series.data_from});
@@ -520,104 +501,12 @@ const icState = r => {
  const off = [[r.est_in_bps, r.dev_in_bps], [r.est_out_bps, r.dev_out_bps]].some(([e, d]) => d > 0 && Math.abs(e / d - 1) > 0.2);
  return off ? ['warn', t('ov.if_off')] : ['', t('ov.if_ok')];
 };
-// The History page: where the hourly totals are kept for it, a calendar day
-// of the viewer's from 2 days ago back as far as retention-days (up to 7) says, in two-hour stretches with the top
-// ten of each; and 120 days of hourly totals as a chart. Neither takes the
-// range bar or the filters. The rankings read the hourly totals, never the
-// flow records, so they cost little however busy the link. Today and
-// yesterday are the TOP page's, which has the records for them.
-let histAgo = 2, histDim = 'host';
-// one side of a stretch, laid out as on the TOP page
-const twoWay = (rows, head, title) => `<div class="tablewrap"><h3 class="slotH">${esc(t(title))}</h3><table><thead><tr><th><span class="vh">#</span></th><th>${t(head)}</th><th>${t('col.traffic')}</th><th>${t('col.pkts')}</th><th>${t('col.flows')}</th></tr></thead><tbody>
-  ${rows.map((r, i) => `<tr><td class="rank">${i + 1}</td><td>${ipCell(r.key)}</td><td>${fmtBytes(r.wire)}</td><td>${nf(r.pkts || 0)}</td><td>${nf(r.flows || 0)}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">${emptyText()}</td></tr>`}</tbody></table></div>`;
-views.history = async el => {
- const st = selfStatus || await api('status', {}, []);
- const reach = (st && st.history_days) || 2, longer = reach > 2;
- const dim = DIMS.includes(histDim) ? histDim : 'host';
- let rank = '';
- if (longer) {
-  // one tab for each day from 2 days ago back to the reach that retention-days sets
-  const tabs = Array.from({length: reach - 1}, (_, i) => i + 2);
-  const ago = tabs.includes(histAgo) ? histAgo : 2, H = 36e5;
-  // the day on the browser's clock, cut to whole hours for the server
-  const d0 = new Date(); d0.setHours(0, 0, 0, 0); d0.setDate(d0.getDate() - ago);
-  const d1 = new Date(d0); d1.setDate(d1.getDate() + 1);
-  const from = Math.round(d0.getTime() / H) * H, to = Math.round(d1.getTime() / H) * H;
-  // twelve small ranking queries, one per two hours, over the hourly totals;
-  // each stretch's whole traffic is the sum of the hours the long chart has
-  await loadWeeks();
-  const wt = (weeksData && weeksData.times) || [], wv = (weeksData && weeksData.values) || [];
-  const total = (a, b) => wt.reduce((n, ms, i) => ms >= a && ms < b ? n + wv.reduce((m, v) => m + (v[i] || 0), 0) : n, 0);
-  const cuts = []; for (let f = from; f < to; f += 2 * H) cuts.push([f, Math.min(f + 2 * H, to)]);
-  // as on the TOP page: hosts are its two lists, who sent and fetched the most
-  // and who served the most, 33 each; the other dimensions are its table, 66
-  const ask = (d, f, e, limit) => api('topn', {dim: d, from: f, to: e, limit}, []);
-  const slots = await Promise.all(cuts.map(async ([f, e]) => {
-   const x = {from: f, to: e, wire: total(f, e)};
-   if (dim === 'host') { const [a, b] = await Promise.all([ask('client', f, e, TALKERS), ask('server', f, e, TALKERS)]); x.cl = a.rows || []; x.sv = b.rows || []; x.partial = a.partial || b.partial; }
-   else { const r = await ask(dim, f, e, 66); x.rows = r.rows || []; x.partial = r.partial; }
-   x.n = dim === 'host' ? x.cl.length + x.sv.length : x.rows.length;
-   return x;
-  }));
-  const top = Math.max(0, ...slots.map(x => x.wire || 0));
-  const hm = ms => new Date(ms).toLocaleTimeString(LANG, {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
-  rank = `<div class="panel c12"><div class="ph"><h2>${esc(t('hi.days_title'))}</h2><span class="sub">${esc(t('hi.days_sub'))}</span>
-  <div class="tools" style="margin-inline-start:auto"><div class="seg" role="group">${tabs.map(n =>
-   `<button data-hd="${n}" aria-pressed="${ago === n}">${esc(t('hi.ago', {n}))}</button>`).join('')}</div></div></div>
-  <label style="display:block;margin-block:12px">${t('nav.topn')} <select id="hiDim">${DIMS.map(k => `<option value="${k}" ${dim === k ? 'selected' : ''}>${dimLabel(k)}</option>`).join('')}</select>
-  <span class="muted">${esc(new Date(from).toLocaleDateString(LANG, {weekday: 'short', year: 'numeric', month: 'short', day: 'numeric'}))}</span></label>
-  ${slots.map(x => `<details class="slot"><summary><span class="slotT">${hm(x.from)}–${hm(x.to)}</span><span class="slotBar"><i style="width:${top ? Math.max(x.wire ? 2 : 0, Math.round(100 * x.wire / top)) : 0}%"></i></span><b>${x.wire ? fmtBytes(x.wire) : '—'}</b>${partialBadge(x.partial)}</summary>
-  ${dim === 'host' ? `<div class="pair">${twoWay(x.cl, 'col.client', 'ov.top_clients')}${twoWay(x.sv, 'col.server', 'topn.top_servers')}</div>` : `<div class="tablewrap"><table><thead><tr><th>${dimLabel(dim)}</th><th>${t('col.traffic')}</th><th>${t('col.pkts')}</th><th>${t('col.flows')}</th></tr></thead><tbody>
-  ${x.rows.map(r => `<tr><td>${rankCell(dim, r.key)}</td><td>${fmtBytes(r.wire)}</td><td>${nf(r.pkts || 0)}</td><td>${nf(r.flows || 0)}</td></tr>`).join('') || `<tr><td colspan="4" class="empty">${emptyText()}</td></tr>`}</tbody></table></div>`}</details>`).join('')}</div>`;
- }
- else rank = panel('c12', esc(t('hi.days_title')), '', `<p class="muted">${esc(t('hi.need_long'))}</p>`);
- el.innerHTML = `<div class="grid">${rank}
- ${panel('c12', esc(t('hi.weeks_title')), esc(t('hi.weeks_sub')), '<div class="chart" id="chWeeks"></div>')}</div>`;
- el.querySelectorAll('[data-hd]').forEach(b => b.onclick = () => { histAgo = +b.dataset.hd; render(true); });
- if ($('#hiDim')) $('#hiDim').onchange = e => { histDim = e.target.value; render(true); };
- await drawWeeks($('#chWeeks'));
-};
-// The 120-day chart. It changes once an hour, so it is fetched at most every
-// ten minutes. One point an hour is 2,880 points; where the chart is too
-// narrow to give each a pixel, hours are taken in groups and each group is
-// drawn as its busiest hour, so a one-hour spike stays a spike.
-let weeksData = null, weeksAt = 0;
-async function loadWeeks() {
- if (!weeksData || Date.now() - weeksAt > 6e5) {
-  try {
-   const r = await fetch('/api/history');
-   if (r.ok) { weeksData = await r.json(); weeksAt = Date.now(); }
-  } catch (e) { /* the page stands without it */ }
- }
-}
-async function drawWeeks(el) {
- if (!el) return;
- await loadWeeks();
- if (!el.isConnected) return;
- const h = weeksData || {}, times = h.times || [], vals = h.values || [], n = times.length;
- const k = Math.max(1, Math.ceil(n / Math.max(1, (el.clientWidth - 60) / 1.5)));
- const gt = [], gv = vals.map(() => []), peak = new Map(), H = 36e5;
- for (let g = 0; g < n; g += k) {
-  let best = -1, bi = -1;
-  for (let i = g; i < Math.min(n, g + k); i++) {
-   let s = 0, any = false;
-   for (const v of vals) if (v[i] != null) { s += v[i]; any = true; }
-   if (any && s > best) { best = s; bi = i; }
-  }
-  gt.push(times[g]);
-  vals.forEach((v, j) => gv[j].push(bi < 0 ? null : v[bi] * 8 / 3600));
-  if (k > 1 && bi >= 0) peak.set(times[g], times[bi]);
- }
- const hourTip = ms => new Intl.DateTimeFormat(LANG, {weekday: 'short', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'}).format(new Date(ms));
- tsChart(el, {times: gt, areas: (h.names || []).map((nm, i) => ({name: appLabel(nm), color: color(i, nm), data: gv[i]})), edges: false, empty: t('hi.weeks_empty'),
-  tipTime: ms => peak.has(ms) ? `${esc(hourTip(peak.get(ms)))} <span class="muted">· ${esc(t('hi.peak'))}</span>` : esc(hourTip(ms))});
-}
 views.overview = async el => {
  const [d, src] = await Promise.all([api('overview', state.od ? {dir: state.od} : {}), api('sources').catch(() => ({}))]);
  const total = d.totals || {}, devs = src.sources || [], ifs = (src.ifaces || []).slice().sort((a, b) => (b.speed ? (b.dev_in_bps + b.dev_out_bps) / b.speed : 0) - (a.speed ? (a.dev_in_bps + a.dev_out_bps) / a.speed : 0));
  const title = state.od ? t(state.od === 'in' ? 'ov.bw_in' : 'ov.bw_out') : t('ov.bw_title');
  const dv = devs[0];
- const devInfo = dv ? `<div class="dev"><span>${t('col.device')}</span><b>${esc(dv.agent_address || dv.exporter)}${devs.length > 1 ? ` <span class="muted">+${devs.length - 1}</span>` : ''}</b>
+ const devInfo = dv ? `<div class="dev"><span>${t('col.device')}</span><b>${esc(dv.exporter)}${devs.length > 1 ? ` <span class="muted">+${devs.length - 1}</span>` : ''}</b>
   <span>${t('col.proto')}</span><span>${esc(dv.proto)}</span>
   <span>${t('col.sampling')}</span><span>${esc(dv.sampling || '—')}</span>
   <span>${t('col.status')}</span><span class="st ${dv.status === 'ok' ? 'ok' : dv.status === 'bad' ? 'bad' : 'warn'}">● ${esc(t('st.' + dv.status))}</span>
@@ -627,9 +516,9 @@ views.overview = async el => {
  ${state.od ? `<p class="muted" id="directionScope">${esc(t('ov.direction_scope'))} · <span id="directionIface">${d.dir_iface ? esc(ifaceList(d.dir_iface)) : esc(t('ov.direction_empty'))}</span></p>` : ''}
  <div class="chart" id="chStack"></div></div>
  ${panel('c12', t('ov.ifaces'), esc(t('ov.ifaces_sub')), ifs.length ? `<div class="tablewrap"><table><thead><tr><th>${t('ic.iface')}</th><th>${t('ov.speed')}</th><th>${t('ov.util_in')}</th><th>${t('ov.util_out')}</th><th class="num">${t('if.in')}</th><th class="num">${t('if.out')}</th><th>${t('col.status')}</th></tr></thead><tbody>
-  ${ifs.map(r => { const [k, txt] = icState(r); return `<tr><td class="nw"><span class="dot ${k}"></span>${esc(r.agent_address || r.exporter)} / ${r.ifindex}</td><td>${r.speed ? fmtBps(r.speed) : '—'}</td><td class="nw">${utilBar(r.dev_in_bps, r.speed)}</td><td class="nw">${utilBar(r.dev_out_bps, r.speed)}</td><td class="num">${fmtBps(r.dev_in_bps)}</td><td class="num">${fmtBps(r.dev_out_bps)}</td><td>${esc(txt)}</td></tr>`; }).join('')}</tbody></table></div>` : `<div class="empty">${esc(t('ic.none'))}</div>`)}
+  ${ifs.map(r => { const [k, txt] = icState(r); return `<tr><td class="nw"><span class="dot ${k}"></span>${esc(r.exporter)} / ${r.ifindex}</td><td>${r.speed ? fmtBps(r.speed) : '—'}</td><td class="nw">${utilBar(r.dev_in_bps, r.speed)}</td><td class="nw">${utilBar(r.dev_out_bps, r.speed)}</td><td class="num">${fmtBps(r.dev_in_bps)}</td><td class="num">${fmtBps(r.dev_out_bps)}</td><td>${esc(txt)}</td></tr>`; }).join('')}</tbody></table></div>` : `<div class="empty">${esc(t('ic.none'))}</div>`)}
  ${panel('c12', t('self.title'), '', '<div class="self" id="self"></div>')}
- ${panel('c12 devpanel', t('ov.device'), '', `<div class="devbody">${devInfo}<div class="devnum"><div><div class="lab">${t('kpi.now')}</div><b>${fmtBps(d.now_bps)}</b></div><div><div class="lab">${t('kpi.total', {r: rangeLabel()})}${partialBadge(d.partial)}</div><b>${fmtBytes(total.wire)}</b></div><div><div class="lab">${t('col.flows')}</div><b>${nf(total.flows || 0)}</b></div></div></div>
+ ${panel('c12 devpanel', t('ov.device'), '', `<div class="devbody">${devInfo}<div class="devnum"><div><div class="lab">${t('kpi.now')}</div><b>${fmtBps(d.now_bps)}</b></div><div><div class="lab">${t('kpi.total', {r: rangeLabel()})}</div><b>${fmtBytes(total.wire)}</b></div><div><div class="lab">${t('col.flows')}</div><b>${nf(total.flows || 0)}</b></div></div></div>
   <p class="muted" style="font-size:12px"><span id="kpiScope">${esc(t('ov.kpi_scope'))}</span> · ${t('col.pkts')} ${nf(total.pkts || 0)}</p>`)}</div>`;
  drawSeries($('#chStack'), state.od ? d.dir_series : d.series); fillSelf();
  el.querySelectorAll('[data-od]').forEach(b => b.onclick = () => { state.od = b.dataset.od; render(true); });
@@ -645,20 +534,18 @@ async function talkers(el) {
  const tot = ov.totals || {};
  const table = (rows, head) => `<table><thead><tr><th><span class="vh">#</span></th><th>${t(head)}</th><th>${t('col.traffic')}</th><th>${t('col.pkts')}</th><th>${t('col.flows')}</th></tr></thead><tbody>
   ${(rows || []).map((r, i) => `<tr><td class="rank">${i + 1}</td><td>${ipCell(r.key)}</td><td>${fmtBytes(r.wire)}</td><td>${nf(r.pkts || 0)}</td><td>${nf(r.flows || 0)}</td></tr>`).join('') || `<tr><td colspan="5" class="empty">${emptyText()}</td></tr>`}
-  <tr class="sum"><td></td><td>${t('topn.global_total')}${partialBadge(cl.partial || sv.partial || ov.partial)}</td><td>${fmtBytes(tot.wire)}</td><td>${nf(tot.pkts || 0)}</td><td>${nf(tot.flows || 0)}</td></tr></tbody></table>`;
+  <tr class="sum"><td></td><td>${t('topn.global_total')}</td><td>${fmtBytes(tot.wire)}</td><td>${nf(tot.pkts || 0)}</td><td>${nf(tot.flows || 0)}</td></tr></tbody></table>`;
  el.innerHTML = `<div class="grid"><div class="c12">${modeSeg()}<p class="muted" id="topPerspectives">${esc(t('topn.perspectives'))}</p></div>
   ${panel('c6', t('ov.top_clients'), esc(t('topn.top_n', {n: TALKERS})), table(cl.rows, 'col.client'))}
   ${panel('c6', t('topn.top_servers'), esc(t('topn.top_n', {n: TALKERS})), table(sv.rows, 'col.server'))}</div>`;
  bindMode(el);
 }
-// one ranking cell: a protocol, a service or an address
-const rankCell = (dim, k) => dim === 'proto' ? esc(proto(k)) : dim === 'app' ? esc(k) : ipCell(k);
 async function topTable(el, dim) {
  dim = DIMS.includes(dim) ? dim : 'host';
  const d = await api('topn', {dim, limit: 66}), rows = d.rows || [];
- el.innerHTML = `<div class="grid"><div class="c12">${modeSeg()}</div>` + panel('c12', t('nav.topn'), d.partial ? t('data.partial') : '', `<label>${t('nav.topn')} <select id="topDim">${DIMS.map(k => `<option value="${k}" ${dim === k ? 'selected' : ''}>${dimLabel(k)}</option>`).join('')}</select></label>
+ el.innerHTML = `<div class="grid"><div class="c12">${modeSeg()}</div>` + panel('c12', t('nav.topn'), '', `<label>${t('nav.topn')} <select id="topDim">${DIMS.map(k => `<option value="${k}" ${dim === k ? 'selected' : ''}>${dimLabel(k)}</option>`).join('')}</select></label>
  <table><thead><tr><th>${dimLabel(dim)}</th><th>${t('col.traffic')}</th><th>${t('col.pkts')}</th><th>${t('col.flows')}</th></tr></thead><tbody>
- ${rows.map(r => `<tr><td>${rankCell(dim, r.key)}</td><td>${fmtBytes(r.wire)}</td><td>${nf(r.pkts || 0)}</td><td>${nf(r.flows || 0)}</td></tr>`).join('') || `<tr><td colspan="4" class="empty">${emptyText()}</td></tr>`}</tbody></table>`) + '</div>';
+ ${rows.map(r => `<tr><td>${dim === 'proto' ? esc(proto(r.key)) : dim === 'app' ? esc(r.key) : ipCell(r.key)}</td><td>${fmtBytes(r.wire)}</td><td>${nf(r.pkts || 0)}</td><td>${nf(r.flows || 0)}</td></tr>`).join('') || `<tr><td colspan="4" class="empty">${emptyText()}</td></tr>`}</tbody></table>`) + '</div>';
  $('#topDim').onchange = e => { state.dim = e.target.value; render(true); };
  bindMode(el);
 }
@@ -679,30 +566,16 @@ views.records = async el => {
  if ($('#recPrev')) $('#recPrev').onclick = () => { state.rp = Math.max(0, pg - 1); render(true); window.scrollTo(0, 0); };
  if ($('#recNext')) $('#recNext').onclick = () => { state.rp = pg + 1; render(true); window.scrollTo(0, 0); };
 };
-// a duration in the largest whole unit, in the UI language: "3 days"
-function fmtDur(sec) {
- const u = sec >= 86400 ? ['day', sec / 86400] : sec >= 3600 ? ['hour', sec / 3600] : ['minute', Math.max(1, sec / 60)];
- return new Intl.NumberFormat(LANG, {style: 'unit', unit: u[0], unitDisplay: 'long', maximumFractionDigits: 0}).format(Math.round(u[1]));
-}
-// the bound device has gone silent while others are turned away; the
-// place is never freed on its own, so say so where it can be freed
-function streamSilent(s) {
- return s?.silent ? t('stream.silent', {a: s.source_address || s.agent, age: fmtDur(s.silent_seconds || 0), n: nf(s.rejected_since_silence || 0)}) : '';
-}
-// the one device sFlow is taken from: the first that sent (or none yet)
 function streamHint(s) {
- if (!s?.enforced) return '';
- const text = s.configured ? `${t('stream.identity', {a: s.source_address || s.agent})} · ${t('stream.rejected', {n: nf(s.rejected_streams || 0)})}` + (s.last_seen_ms ? ` · ${t('stream.last_seen', {age: fmtDur(Math.max(0, (Date.now() + clockSkew - s.last_seen_ms) / 1000))})}` : '') : t('stream.waiting');
- const warn = (s.message ? `<span class="crit">${esc(t('stream.unsaved', {m: s.message}))}</span>` : '')
-  + (s.blocked ? `<span class="crit">${esc(t('stream.blocked'))}</span>` : '')
-  + (s.silent ? `<span class="crit">${esc(streamSilent(s))}</span>` : '');
- return `<p class="stream-policy" role="status">${esc(text)}${warn}</p>`;
+ if (!s?.enforced || !s.configured) return '';
+ const text = t('stream.identity', {a:s.agent, s:nf(s.sub_agent)});
+ return `<p class="stream-policy" role="status">${esc(text)} · ${esc(t('stream.rejected', {n:nf(s.rejected_streams || 0)}))}</p>`;
 }
 views.sources = async el => {
  const d = await api('sources'), rows = d.sources || [];
  el.innerHTML = `<div class="grid">${panel('c12', t('self.title'), '', '<div class="self" id="self"></div>')}
- ${panel('c12', t('src.title'), t('src.sub'), `<div class="tablewrap"><table><tr><th>${t('col.device')}</th><th>${t('col.proto')}</th><th>${t('col.rate')}</th><th>${t('col.sampling')}</th><th>${t('col.lost')}</th><th>${t('col.status')}</th></tr>
- ${rows.map(s => `<tr><td>${esc(s.agent_address || s.exporter)}</td><td>${esc(s.proto)}</td><td>${nf(s.rec_per_sec || 0,1)}</td><td>${esc(s.sampling || s.sampling_state || '—')}${s.effective ? ' (1:' + nf(s.effective) + ')' : ''}</td><td>${nf(s.lost_pct || 0,2)}%</td><td>${esc(t('st.' + s.status))}${(s.issues || []).map(k => `<div class="issue">${esc(t('issue.' + k,{a:s.agent_address || s.exporter,n:nf(s.pending||0),p:nf((k === 'agent_drops' ? s.drop_pct : k === 'loss' ? (s.transit_pct ?? s.lost_pct) : s.lost_pct) || 0,1)+'%',s:Math.round(Math.abs(s.clock_skew_ns||0)/1e9)+' s'}))}</div>`).join('')}</td></tr>`).join('') || `<tr><td colspan="6" class="empty">${emptyText()}</td></tr>`}</table></div>
+ ${panel('c12', t('src.title'), t('src.sub'), `${streamHint(d.stream)}<div class="tablewrap"><table><tr><th>${t('col.device')}</th><th>${t('col.proto')}</th><th>${t('col.rate')}</th><th>${t('col.sampling')}</th><th>${t('col.lost')}</th><th>${t('col.status')}</th></tr>
+ ${rows.map(s => `<tr><td>${esc(s.exporter)}</td><td>${esc(s.proto)}</td><td>${nf(s.rec_per_sec || 0,1)}</td><td>${esc(s.sampling || s.sampling_state || '—')}${s.effective ? ' (1:' + nf(s.effective) + ')' : ''}</td><td>${nf(s.lost_pct || 0,2)}%</td><td>${esc(t('st.' + s.status))}${(s.issues || []).map(k => `<div class="issue">${esc(t('issue.' + k,{a:s.exporter,n:nf(s.pending||0),p:nf((k === 'agent_drops' ? s.drop_pct : k === 'loss' ? (s.transit_pct ?? s.lost_pct) : s.lost_pct) || 0,1)+'%',s:Math.round(Math.abs(s.clock_skew_ns||0)/1e9)+' s'}))}</div>`).join('')}</td></tr>`).join('') || `<tr><td colspan="6" class="empty">${emptyText()}</td></tr>`}</table></div>
  <p>${t('src.listeners')} ${(d.listeners || []).map(l => `<span class="tag">UDP ${esc(l.addr)} · ${esc(l.proto)} · ${nf(l.packets || 0)}</span>`).join(' ')}</p>`)}
  ${panel('c12', t('ic.title'), t('ic.sub'), ifaceCheck(d.ifaces || []))}</div>`;
  fillSelf();
@@ -715,7 +588,7 @@ const icPct = (est, dev) => {
   return `<td class="${off > 20 ? 'bad' : off > 8 ? 'warn' : 'good'}">${nf(p, 1)}%</td>`;
 };
 const ifaceCheck = rows => rows.length ? `<div class="tablewrap"><table class="ifcheck"><tr><th>${t('ic.iface')}</th><th>${t('ic.dev_in')}</th><th>${t('ic.est_in')}</th><th><span class="vh">%</span></th><th>${t('ic.dev_out')}</th><th>${t('ic.est_out')}</th><th><span class="vh">%</span></th></tr>
- ${rows.map(r => `<tr><td class="nw">${esc(r.agent_address || r.exporter)} / ${r.ifindex}${r.speed ? ` <span class="muted">${fmtBps(r.speed)}</span>` : ''}</td><td>${fmtBps(r.dev_in_bps)}</td><td>${fmtBps(r.est_in_bps)}</td>${icPct(r.est_in_bps, r.dev_in_bps)}<td>${fmtBps(r.dev_out_bps)}</td><td>${fmtBps(r.est_out_bps)}</td>${icPct(r.est_out_bps, r.dev_out_bps)}</tr>`).join('')}</table></div>
+ ${rows.map(r => `<tr><td class="nw">${esc(r.exporter)} / ${r.ifindex}${r.speed ? ` <span class="muted">${fmtBps(r.speed)}</span>` : ''}</td><td>${fmtBps(r.dev_in_bps)}</td><td>${fmtBps(r.est_in_bps)}</td>${icPct(r.est_in_bps, r.dev_in_bps)}<td>${fmtBps(r.dev_out_bps)}</td><td>${fmtBps(r.est_out_bps)}</td>${icPct(r.est_out_bps, r.dev_out_bps)}</tr>`).join('')}</table></div>
  <p class="muted" style="font-size:12.5px">${esc(t('ic.note', {m: nf(Math.round((rows[0].seconds || 0) / 60))}))}</p>` : `<div class="empty">${esc(t('ic.none'))}</div>`;
 views.cleanup = async (el) => {
   // Every control here deletes stored data, so there is nothing of this
@@ -727,25 +600,8 @@ views.cleanup = async (el) => {
       <div class="kpi"><div class="lab">${t('cl.oldest')}</div><div class="n" style="font-size:20px">${d.oldest && !d.oldest.startsWith('0001') ? esc(new Intl.DateTimeFormat(LANG, {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(d.oldest))) : '—'}</div></div></div>
     <p>${esc(t('cl.all'))}</p><button class="btn danger" data-cl-all>${esc(t('cl.run'))}</button>
     <div id="clMsg" style="margin-top:10px;font-size:13px"></div>`)}
-    ${d.stream?.enforced ? panel('c12', t('cl.lock_title'), t('cl.lock_sub'), (d.stream.configured
-      ? `<p>${esc(t('cl.lock_now', {a: d.stream.source_address || d.stream.agent}))}</p>${d.stream.silent ? `<p class="crit" role="alert">${esc(streamSilent(d.stream))}</p>` : ''}<button class="btn" data-cl-lock>${esc(t('cl.lock_run'))}</button>`
-      : `<p>${esc(t('cl.lock_none'))}</p>`) + '<div id="clLockMsg" style="margin-top:10px;font-size:13px"></div>') : ''}
-    ${panel('c12', t('cl.dev_title'), t('cl.dev_sub'), (d.exporters || []).length ? `<div class="tablewrap"><table><tr><th>${esc(t('ov.device'))}</th><th class="num">${esc(t('col.flows'))}</th><th class="num">${esc(t('col.traffic'))}</th><th>${esc(t('col.last'))}</th><th><span class="vh">${esc(t('cl.dev_run'))}</span></th></tr>${d.exporters.map(x => `<tr><td>${esc(x.exporter_address || x.exporter)}</td><td class="num">${nf(x.rows)}</td><td class="num">${fmtBytes(x.wire)}</td><td>${esc(new Intl.DateTimeFormat(LANG, {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(x.last)))}</td><td><button class="btn danger" data-cl-dev="${esc(x.exporter_address || x.exporter)}">${esc(t('cl.dev_run'))}</button></td></tr>`).join('')}</table></div>` : `<div class="empty">${esc(t('cl.dev_none'))}</div>`)}
+    ${panel('c12', t('cl.dev_title'), t('cl.dev_sub'), (d.exporters || []).length ? `<div class="tablewrap"><table><tr><th>${esc(t('ov.device'))}</th><th class="num">${esc(t('col.flows'))}</th><th class="num">${esc(t('col.traffic'))}</th><th>${esc(t('col.last'))}</th><th><span class="vh">${esc(t('cl.dev_run'))}</span></th></tr>${d.exporters.map(x => `<tr><td>${esc(x.exporter)}</td><td class="num">${nf(x.rows)}</td><td class="num">${fmtBytes(x.wire)}</td><td>${esc(new Intl.DateTimeFormat(LANG, {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(x.last)))}</td><td><button class="btn danger" data-cl-dev="${esc(x.exporter)}">${esc(t('cl.dev_run'))}</button></td></tr>`).join('')}</table></div>` : `<div class="empty">${esc(t('cl.dev_none'))}</div>`)}
     <div id="clDevMsg" style="margin-top:10px;font-size:13px"></div></div>`;
-  const lb = el.querySelector('[data-cl-lock]');
-  if (lb) lb.onclick = async () => {
-    if (busy || !confirm(t('cl.lock_confirm', {a: d.stream.source_address || d.stream.agent}))) return;
-    busy = true; lb.disabled = true;
-    try {
-      const res = await fetch('/api/cleanup/device', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({confirm: true})});
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.message || j.error || res.statusText);
-      clLockDone = t('cl.lock_done');
-      loadStatus(); render();
-    } catch (error) {
-      const m = $('#clLockMsg'); m.style.color = 'var(--crit)'; m.textContent = error.message;
-    } finally { busy = false; lb.disabled = false; }
-  };
   el.querySelectorAll('[data-cl-dev]').forEach(btn => btn.onclick = async () => {
     const x = btn.dataset.clDev;
     if (busy || !confirm(t('cl.dev_confirm', {x}))) return;
@@ -777,9 +633,8 @@ views.cleanup = async (el) => {
     } finally { busy = false; b.disabled = false; }
   };
   if (clDone) { const m = $('#clMsg'); m.style.color = 'var(--good)'; m.textContent = clDone; clDone = ''; }
-  if (clLockDone) { const m = $('#clLockMsg'); if (m) { m.style.color = 'var(--good)'; m.textContent = clLockDone; } clLockDone = ''; }
 };
-let clDone = '', clLockDone = '';
+let clDone = '';
 
 
 // Controls only an administrator gets. The calls behind them are gated
@@ -859,7 +714,7 @@ views.account = async (el) => {
     render();
   });
 };
-const NOBAR_VIEWS = new Set(['help', 'sources', 'cleanup', 'account', 'history']);
+const NOBAR_VIEWS = new Set(['help', 'sources', 'cleanup', 'account']);
 function renderBar() {
   const off = NOBAR_VIEWS.has(state.v);
   if (off) $('#range').hidden = true;
@@ -950,17 +805,6 @@ async function loadStatus() {
   } catch (e) {}
 }
 
-// How long flow detail actually goes back. The days kept are a ceiling:
-// the disk guard removes the oldest detail early when space runs short,
-// and then this row says so in red.
-function kept(s, it) {
-  if (!s.oldest || s.oldest <= 0) return '';
-  const h = Math.max(0, (s.now - s.oldest) / 36e5);
-  const v = h >= 48 ? t('self.days', {n: nf(h / 24, 1)}) : t('self.hours', {n: nf(h, 0)});
-  return s.guard_cut ? it(t('self.kept'), esc(v), `style="color:var(--crit)" title="${esc(t(s.disk_short ? 'self.guard_short' : 'self.guard'))}"`)
-    : it(t('self.kept'), esc(v));
-}
-
 let selfStatus = null;
 function fillSelf() {
   // the overview and the diagnostics page both have one; fill the one shown
@@ -976,7 +820,6 @@ function fillSelf() {
     ${it(t('self.write_errors'), nf(s.write_errors || 0))}
     ${it(t('self.disk'), fmtBytes(s.disk_bytes))}
     ${it(t('self.free'), fmtBytes(s.disk_free), `${s.disk_need > s.disk_free ? 'style="color:var(--crit)"' : ''} title="${esc(s.disk_need >= 0 ? t('self.need', {d: nf(s.retention_days), n: fmtBytes(s.disk_need)}) : t('self.need_later', {d: nf(s.retention_days)}))}"`)}
-    ${kept(s, it)}
     ${s.write_errors ? it('!', nf(s.write_errors), `style="color:var(--crit)" title="${esc(s.last_error)}"`) : ''}`;
   for (const el of new Set([first, shown])) if (el) el.innerHTML = html;
 }

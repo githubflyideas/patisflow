@@ -3,7 +3,6 @@
 include!(concat!(env!("OUT_DIR"), "/static_files.rs"));
 
 pub static MANUAL: &[u8] = include_bytes!("../assets/docs/MANUAL.md");
-pub static OPENAPI: &[u8] = include_bytes!("../assets/docs/openapi.json");
 
 pub fn file(name: &str) -> Option<&'static [u8]> {
     STATIC.iter().find(|(n, _)| *n == name).map(|(_, b)| *b)

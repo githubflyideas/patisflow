@@ -9,7 +9,6 @@ use crate::logf;
 use crate::timefmt;
 use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -19,8 +18,6 @@ pub trait Sink: Send + Sync {
     fn submit_counters(&self, cs: Vec<IfCounters>);
 }
 
-pub const LOCK_FILE: &str = "sflow-device.txt";
-pub const SILENCE_WARN_AFTER: Duration = Duration::from_secs(3600);
 
 const MAX_AGENTS: usize = 10000;
 const MAX_SOURCES: usize = 65536;
@@ -124,19 +121,11 @@ struct IfState {
 
 struct Inner {
     ifc: HashMap<IfKey, IfState>,
-    lock_on: bool,
-    locked: Option<IpAddr>,
-    lock_path: Option<std::path::PathBuf>,
-    lock_err: String,
-    locked_seen: Option<SystemTime>,
-    rejected_base: u64,
-    lock_started: Option<SystemTime>,
-    lock_saved: Option<SystemTime>,
-    saved_seen: Option<SystemTime>,
-    saved_total: u64,
+    stream_enforced: bool,
+    allowed_agent: Option<IpAddr>,
+    allowed_sub_agent: u32,
     sf: HashMap<SfKey, SfState>,
     sf_agents: HashMap<IpAddr, SfAgent>,
-    purging: HashMap<IpAddr, i32>,
 }
 
 pub struct Collector {
@@ -153,7 +142,6 @@ pub struct Collector {
 #[derive(Clone, Debug, Default)]
 pub struct SourceInfo {
     pub exporter: String,
-    pub agent_address: String,
     pub proto: String,
     pub domain: u32,
     pub packets: u64,
@@ -176,13 +164,9 @@ pub struct StreamStatus {
     pub enforced: bool,
     pub configured: bool,
     pub agent: String,
+    pub sub_agent: u32,
     pub rejected: u64,
     pub message: String,
-    pub blocked: bool,
-    pub last_seen_ms: i64,
-    pub silent_seconds: i64,
-    pub rejected_since_silence: u64,
-    pub silent: bool,
 }
 
 impl StreamStatus {
@@ -191,25 +175,10 @@ impl StreamStatus {
         m.insert("enforced".into(), self.enforced.into());
         m.insert("configured".into(), self.configured.into());
         m.insert("agent".into(), self.agent.clone().into());
-        m.insert("source_address".into(), self.agent.clone().into());
+        m.insert("sub_agent".into(), self.sub_agent.into());
         m.insert("rejected_streams".into(), self.rejected.into());
         if !self.message.is_empty() {
             m.insert("message".into(), self.message.clone().into());
-        }
-        if self.blocked {
-            m.insert("blocked".into(), true.into());
-        }
-        if self.last_seen_ms != 0 {
-            m.insert("last_seen_ms".into(), self.last_seen_ms.into());
-        }
-        if self.silent_seconds != 0 {
-            m.insert("silent_seconds".into(), self.silent_seconds.into());
-        }
-        if self.rejected_since_silence != 0 {
-            m.insert("rejected_since_silence".into(), self.rejected_since_silence.into());
-        }
-        if self.silent {
-            m.insert("silent".into(), true.into());
         }
         serde_json::Value::Object(m)
     }
@@ -235,7 +204,6 @@ impl IfaceCheck {
     pub fn json(&self) -> serde_json::Value {
         let mut m = serde_json::Map::new();
         m.insert("exporter".into(), self.exporter.clone().into());
-        m.insert("agent_address".into(), self.exporter.clone().into());
         m.insert("ifindex".into(), self.if_index.into());
         if self.speed != 0 {
             m.insert("speed".into(), self.speed.into());
@@ -267,19 +235,11 @@ impl Collector {
             sink,
             mu: Mutex::new(Inner {
                 ifc: HashMap::new(),
-                lock_on: false,
-                locked: None,
-                lock_path: None,
-                lock_err: String::new(),
-                locked_seen: None,
-                rejected_base: 0,
-                lock_started: None,
-                lock_saved: None,
-                saved_seen: None,
-                saved_total: 0,
+                stream_enforced: false,
+                allowed_agent: None,
+                allowed_sub_agent: 0,
                 sf: HashMap::new(),
                 sf_agents: HashMap::new(),
-                purging: HashMap::new(),
             }),
             listeners: Mutex::new(Vec::new()),
             rejected_streams: AtomicU64::new(0),
@@ -402,7 +362,6 @@ impl Collector {
             g.sf_agents.retain(|_, ag| dsub(now, ag.last_seen) <= AGENT_IDLE.as_secs_f64());
             let agents: std::collections::HashSet<IpAddr> = g.sf_agents.keys().copied().collect();
             g.sf.retain(|k, _| agents.contains(&k.agent));
-            self.save_lock(&mut g, now, false);
         }
         if let Some(b) = self.blocklist() {
             if let Err(e) = b.flush() {
@@ -411,40 +370,28 @@ impl Collector {
         }
     }
 
-    fn admit(&self, g: &Inner, from: IpAddr) -> bool {
-        if !g.lock_on || g.locked.is_none() || g.locked == Some(from) {
-            return true;
-        }
-        self.rejected_streams.fetch_add(1, Ordering::SeqCst);
-        false
-    }
-
     fn handle_sflow(&self, b: &[u8], from: IpAddr, now: SystemTime) -> bool {
-        {
-            let g = self.mu.lock().unwrap();
-            if !self.admit(&g, from) {
-                return true;
-            }
-        }
         let (d, err) = decode::decode(b, now);
         let mut g = self.mu.lock().unwrap();
-        if !self.admit(&g, from) {
-            return true;
-        }
-        if err.is_none() && d.is_some() {
-            self.take(&mut g, from, now);
-        }
-        if g.lock_on && g.locked == Some(from) {
-            g.locked_seen = Some(now);
-            g.rejected_base = self.rejected_streams.load(Ordering::SeqCst);
+        // In production, malformed packets never create source identity/state.
+        if g.stream_enforced {
+            let agent = match (&d, &err) {
+                (Some(d), None) => match d.agent {
+                    Some(a) => a,
+                    None => return false,
+                },
+                _ => return false,
+            };
+            let sub = d.as_ref().unwrap().sub_agent;
+            if g.allowed_agent.is_none() || Some(unmap(agent)) != g.allowed_agent || sub != g.allowed_sub_agent {
+                self.rejected_streams.fetch_add(1, Ordering::SeqCst);
+                return true; // understood, but refused; distinct from decode failure
+            }
         }
         let agent_addr = match d.as_ref().and_then(|d| d.agent) {
             Some(a) => unmap(a),
             None => from,
         };
-        if g.purging.get(&agent_addr).copied().unwrap_or(0) > 0 {
-            return true;
-        }
         if !g.sf_agents.contains_key(&agent_addr) {
             if g.sf_agents.len() >= MAX_AGENTS {
                 self.state_limited.fetch_add(1, Ordering::SeqCst);
@@ -517,225 +464,67 @@ impl Collector {
         true
     }
 
-    // ---- one-device rule ----
-
-    /// Turns the one-device rule on and reads the device kept in dir.
-    pub fn lock_first(&self, dir: &str) -> Result<(), String> {
-        let mut g = self.mu.lock().unwrap();
-        g.lock_on = true;
-        g.lock_started = Some(SystemTime::now());
-        if dir.is_empty() {
-            return Ok(());
-        }
-        let p = Path::new(dir).join(LOCK_FILE);
-        g.lock_path = Some(p.clone());
-        let b = match std::fs::read(&p) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(crate::goerr::path_err("open", &p, &e)),
-        };
-        let text = String::from_utf8_lossy(&b).into_owned();
-        let lines: Vec<&str> = text.split('\n').collect();
-        let line = lines[0].trim();
-        if line.is_empty() {
-            return Ok(());
-        }
-        let Some(a) = crate::netaddr::parse_addr(line) else {
-            return Err(format!("{}: {} is not an address; delete the file to take the next device that sends", p.display(), crate::goquote::quote(line)));
-        };
-        g.locked = Some(unmap(a));
-        if lines.len() > 1 {
-            let f: Vec<&str> = lines[1].split_whitespace().collect();
-            if f.len() == 3 {
-                if let (Ok(seen), Ok(total), Ok(base)) = (f[0].parse::<i64>(), f[1].parse::<u64>(), f[2].parse::<u64>()) {
-                    if seen > 0 && base <= total {
-                        g.locked_seen = Some(timefmt::from_unix(seen));
-                        self.rejected_streams.store(total, Ordering::SeqCst);
-                        g.rejected_base = base;
-                    }
-                }
+    /// Enables explicit header identity admission. An empty agent is
+    /// fail-closed, not first-seen binding. Call before listen/serve. The
+    /// header is self-reported and this policy is NOT source authentication.
+    pub fn set_allowed_stream(&self, agent: &str, sub: u32) -> Result<(), String> {
+        let mut a = None;
+        if !agent.is_empty() {
+            match crate::netaddr::parse_addr(agent) {
+                Some(x) if !agent.contains('%') => a = Some(unmap(x)),
+                _ => return Err("agent must be a numeric IP without a zone".into()),
             }
         }
+        let mut g = self.mu.lock().unwrap();
+        if g.stream_enforced {
+            if g.allowed_agent == a && g.allowed_sub_agent == sub {
+                return Ok(());
+            }
+            return Err("stream policy is immutable; restart with the new configuration".into());
+        }
+        if !g.sf_agents.is_empty() || !g.sf.is_empty() {
+            return Err("configure stream before receiving datagrams".into());
+        }
+        g.stream_enforced = true;
+        g.allowed_agent = a;
+        g.allowed_sub_agent = sub;
         Ok(())
-    }
-
-    fn save_lock(&self, g: &mut Inner, now: SystemTime, force: bool) {
-        let (Some(path), Some(locked)) = (g.lock_path.clone(), g.locked) else { return };
-        if !force {
-            if let Some(s) = g.lock_saved {
-                if dsub(now, s) < 60.0 {
-                    return;
-                }
-            }
-        }
-        let total = self.rejected_streams.load(Ordering::SeqCst);
-        if !force && g.locked_seen == g.saved_seen && total == g.saved_total {
-            return;
-        }
-        g.lock_saved = Some(now);
-        g.saved_seen = g.locked_seen;
-        g.saved_total = total;
-        let mut body = format!("{}\n", locked);
-        if let Some(seen) = g.locked_seen {
-            body += &format!("{} {} {}\n", timefmt::unix(seen), total, g.rejected_base);
-        }
-        match crate::fsutil::write_atomic(&path, body.as_bytes(), 0o600) {
-            Ok(()) => g.lock_err.clear(),
-            Err(e) => {
-                g.lock_err = crate::goerr::io_text(&e);
-                logf!("collector: sFlow device {} accepted, but not kept for the next start: {}", locked, g.lock_err);
-            }
-        }
-    }
-
-    fn take(&self, g: &mut Inner, from: IpAddr, now: SystemTime) {
-        if !g.lock_on || g.locked.is_some() {
-            return;
-        }
-        g.locked = Some(from);
-        g.locked_seen = Some(now);
-        g.rejected_base = self.rejected_streams.load(Ordering::SeqCst);
-        g.lock_err.clear();
-        self.save_lock(g, now, true);
-        if g.lock_err.is_empty() && g.lock_path.is_some() {
-            logf!("collector: sFlow is taken from {} only; datagrams from other addresses are dropped", from);
-        }
-    }
-
-    /// Frees the device's place; returns the address that had it.
-    pub fn release(&self) -> Result<Option<IpAddr>, String> {
-        let mut g = self.mu.lock().unwrap();
-        let Some(was) = g.locked else { return Ok(None) };
-        g.locked = None;
-        g.locked_seen = None;
-        g.rejected_base = self.rejected_streams.load(Ordering::SeqCst);
-        g.lock_err.clear();
-        if let Some(p) = &g.lock_path {
-            if let Err(e) = std::fs::remove_file(p) {
-                if e.kind() != std::io::ErrorKind::NotFound {
-                    return Err(crate::goerr::path_err("remove", p, &e));
-                }
-            }
-        }
-        logf!("collector: {} is no longer the accepted UDP source; the next UDP source to send takes its place", was);
-        Ok(Some(was))
     }
 
     pub fn stream_status(&self) -> StreamStatus {
         let g = self.mu.lock().unwrap();
-        let mut s = StreamStatus { enforced: g.lock_on, configured: g.locked.is_some(), rejected: self.rejected_streams.load(Ordering::SeqCst), message: g.lock_err.clone(), ..Default::default() };
-        if let Some(locked) = g.locked {
-            s.agent = locked.to_string();
-            s.blocked = self.blocklist().map(|b| b.blocked(locked)).unwrap_or(false);
-            let mut since = g.locked_seen;
-            if let Some(t) = since {
-                s.last_seen_ms = timefmt::unix_milli(t);
-            } else {
-                since = g.lock_started;
-            }
-            if let Some(since) = since {
-                let age = dsub(SystemTime::now(), since);
-                if age > 0.0 {
-                    s.silent_seconds = age as i64;
-                }
-                if s.rejected > g.rejected_base {
-                    s.rejected_since_silence = s.rejected - g.rejected_base;
-                }
-                s.silent = age > SILENCE_WARN_AFTER.as_secs_f64() && s.rejected_since_silence > 0;
-            }
+        let mut s = StreamStatus {
+            enforced: g.stream_enforced,
+            configured: g.allowed_agent.is_some(),
+            sub_agent: g.allowed_sub_agent,
+            rejected: self.rejected_streams.load(Ordering::SeqCst),
+            ..Default::default()
+        };
+        if let Some(a) = g.allowed_agent {
+            s.agent = a.to_string();
+        }
+        if s.enforced && !s.configured {
+            s.message = "explicit internal stream policy has no identity; all samples are rejected".into();
         }
         s
     }
 
-    // ---- deletion ----
-
+    /// Runs the deletion of stored history with ingest held, so no record
+    /// is submitted while it runs.
     pub fn clear_history<F: FnOnce() -> Result<(), String>>(&self, f: F) -> Result<(), String> {
         let _g = self.mu.lock().unwrap();
         f()
     }
 
-    pub fn begin_exporter_purge(&self, exporter: IpAddr) {
-        let mut g = self.mu.lock().unwrap();
-        *g.purging.entry(unmap(exporter)).or_insert(0) += 1;
-    }
-
-    pub fn finish_exporter_purge(&self, exporter: IpAddr, success: bool) {
-        let exporter = unmap(exporter);
-        let mut g = self.mu.lock().unwrap();
-        let n = g.purging.get(&exporter).copied().unwrap_or(0);
-        if n <= 1 {
-            g.purging.remove(&exporter);
-        } else {
-            g.purging.insert(exporter, n - 1);
-        }
-        if !success || g.purging.get(&exporter).copied().unwrap_or(0) > 0 {
-            return;
-        }
-        g.sf_agents.remove(&exporter);
-        g.sf.retain(|k, _| k.agent != exporter);
-        g.ifc.retain(|k, _| k.agent != exporter);
-    }
-
     // ---- listings ----
 
-    pub fn sources(&self) -> Vec<SourceInfo> {
-        struct AgentSnap {
-            addr: IpAddr,
-            datagrams: u64,
-            samples: u64,
-            counters: u64,
-            lost_dg: u64,
-            decode_err: u64,
-            last_seen: SystemTime,
-            first_seen: Option<SystemTime>,
-            drops: u64,
-            rates: Vec<u32>,
-            eff_sum: f64,
-            eff_n: f64,
-        }
-        let (mut agents, states) = {
-            let g = self.mu.lock().unwrap();
-            let agents: Vec<AgentSnap> = g
-                .sf_agents
-                .values()
-                .filter(|ag| g.purging.get(&ag.addr).copied().unwrap_or(0) == 0)
-                .map(|ag| AgentSnap {
-                    addr: ag.addr,
-                    datagrams: ag.datagrams,
-                    samples: ag.samples,
-                    counters: ag.counters,
-                    lost_dg: ag.lost_dgram,
-                    decode_err: ag.decode_err,
-                    last_seen: ag.last_seen,
-                    first_seen: ag.first_seen,
-                    drops: 0,
-                    rates: Vec::new(),
-                    eff_sum: 0.0,
-                    eff_n: 0.0,
-                })
-                .collect();
-            let states: Vec<(IpAddr, u32, u64, f64)> = g.sf.iter().map(|(k, st)| (k.agent, st.rate, st.drops, st.eff)).collect();
-            (agents, states)
-        };
-        let index: HashMap<IpAddr, usize> = agents.iter().enumerate().map(|(i, a)| (a.addr, i)).collect();
-        for (agent, rate, drops, eff) in states {
-            let Some(&i) = index.get(&agent) else { continue };
-            let ag = &mut agents[i];
-            ag.drops += drops;
-            if let Err(pos) = ag.rates.binary_search(&rate) {
-                ag.rates.insert(pos, rate);
-            }
-            if eff > 0.0 {
-                ag.eff_sum += eff;
-                ag.eff_n += 1.0;
-            }
-        }
-        let mut out = Vec::with_capacity(agents.len());
-        for ag in &agents {
-            let addr = ag.addr.to_string();
+    /// Every exporter seen; None when there is none.
+    pub fn sources(&self) -> Option<Vec<SourceInfo>> {
+        let g = self.mu.lock().unwrap();
+        let mut out = Vec::new();
+        for ag in g.sf_agents.values() {
             let mut si = SourceInfo {
-                exporter: addr.clone(),
-                agent_address: addr,
+                exporter: ag.addr.to_string(),
                 proto: Source::SFlow.name().into(),
                 packets: ag.datagrams,
                 records: ag.samples,
@@ -746,11 +535,29 @@ impl Collector {
                 sampling_state: "known".into(),
                 ..Default::default()
             };
-            let drops = ag.drops;
+            if g.stream_enforced {
+                si.domain = g.allowed_sub_agent;
+            }
+            let mut drops = 0u64;
+            let mut rates: Vec<u32> = Vec::new();
+            let (mut eff_sum, mut eff_n) = (0.0f64, 0.0f64);
+            for (k, st) in &g.sf {
+                if k.agent != ag.addr {
+                    continue;
+                }
+                drops += st.drops;
+                if let Err(pos) = rates.binary_search(&st.rate) {
+                    rates.insert(pos, st.rate);
+                }
+                if st.eff > 0.0 {
+                    eff_sum += st.eff;
+                    eff_n += 1.0;
+                }
+            }
             let mut transit = 0.0;
-            let t = ag.datagrams + ag.lost_dg;
+            let t = ag.datagrams + ag.lost_dgram;
             if t > 0 {
-                transit = ag.lost_dg as f64 / t as f64;
+                transit = ag.lost_dgram as f64 / t as f64;
             }
             let mut lost = 0u64;
             if transit > 0.0 && transit < 1.0 {
@@ -764,7 +571,7 @@ impl Collector {
             if ag.samples + si.lost_records > 0 {
                 si.lost_pct = si.lost_records as f64 / (ag.samples + si.lost_records) as f64 * 100.0;
             }
-            for (j, r) in ag.rates.iter().enumerate() {
+            for (j, r) in rates.iter().enumerate() {
                 if j > 0 {
                     si.sampling += ", ";
                 }
@@ -774,13 +581,17 @@ impl Collector {
                     break;
                 }
             }
-            if ag.eff_n > 0.0 {
-                si.effective = ag.eff_sum / ag.eff_n;
+            if eff_n > 0.0 {
+                si.effective = eff_sum / eff_n;
             }
             out.push(si);
         }
+        drop(g);
+        if out.is_empty() {
+            return None;
+        }
         out.sort_by(|a, b| a.exporter.cmp(&b.exporter));
-        out
+        Some(out)
     }
 
     /// The ports sFlow is enabled on, "exporter/ifindex", sorted.
@@ -788,7 +599,7 @@ impl Collector {
         let g = self.mu.lock().unwrap();
         let mut seen = BTreeSet::new();
         for k in g.sf.keys() {
-            if g.purging.get(&k.agent).copied().unwrap_or(0) > 0 || k.source >> 32 != 0 || k.source as u32 == 0 {
+            if k.source >> 32 != 0 || k.source as u32 == 0 {
                 continue;
             }
             seen.insert(format!("{}/{}", k.agent, k.source as u32));
@@ -797,7 +608,7 @@ impl Collector {
     }
 
     /// Interfaces with counters and traffic in the last minutes, busiest first.
-    pub fn iface_checks(&self, now: SystemTime) -> Vec<IfaceCheck> {
+    pub fn iface_checks(&self, now: SystemTime) -> Option<Vec<IfaceCheck>> {
         struct E {
             key: IfKey,
             have_cnt: bool,
@@ -809,12 +620,10 @@ impl Collector {
         }
         let (ports, entries) = {
             let g = self.mu.lock().unwrap();
-            let busy = |a: &IpAddr| g.purging.get(a).copied().unwrap_or(0) > 0;
-            let ports: Vec<IfKey> = g.sf.keys().filter(|k| !(busy(&k.agent) || k.source >> 32 != 0 || k.source as u32 == 0)).map(|k| IfKey { agent: k.agent, idx: k.source as u32 }).collect();
+            let ports: Vec<IfKey> = g.sf.keys().filter(|k| !(k.source >> 32 != 0 || k.source as u32 == 0)).map(|k| IfKey { agent: k.agent, idx: k.source as u32 }).collect();
             let entries: Vec<E> = g
                 .ifc
                 .iter()
-                .filter(|(k, _)| !busy(&k.agent))
                 .map(|(k, s)| E { key: *k, have_cnt: s.have_cnt, n_snaps: s.snaps.len(), cur_t: s.cur.t, first: s.snaps.first().copied().unwrap_or_default(), at_cnt: s.at_cnt, speed: s.speed })
                 .collect();
             (ports, entries)
@@ -866,7 +675,10 @@ impl Collector {
             }
         });
         out.truncate(64);
-        out
+        if out.is_empty() {
+            return None;
+        }
+        Some(out)
     }
 }
 

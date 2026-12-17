@@ -4,23 +4,16 @@
 //! directory moves between the two.
 
 pub mod db;
-mod coverage;
 mod exporter;
-mod guard;
-mod history;
 pub mod purge;
 pub mod query;
 mod repair;
 pub mod retention;
 mod series;
-mod summaries;
 
 pub use exporter::StoredExporter;
-pub use history::{History, HISTORY_HOURS};
 pub use purge::PurgeSize;
 pub use query::{settle, set_settle, step_for, Filter, Query, Record, Series, TopRow, Totals, LOCAL_IF};
-pub use retention::{DETAIL_DAYS, RECORD_DAYS};
-pub use summaries::SUMMARY_BUCKET;
 
 use crate::logf;
 use crate::tm;
@@ -29,7 +22,6 @@ use duckdb::types::Value;
 use duckdb::{appender_params_from_iter, Config, Connection};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 
 /// One stored flow slice (one flow, one minute).
@@ -59,6 +51,7 @@ pub struct Row {
     pub encap: u8,
     pub dir: u8,
     pub peer_cc: String,
+    pub peer_asn: u32,
     pub peer_org: String,
     pub segment: String,
     pub threat: String,
@@ -86,15 +79,12 @@ fn schema() -> Vec<String> {
     vec![
         format!("CREATE TABLE IF NOT EXISTS hot ({FLOW_COLS})"),
         "CREATE TABLE IF NOT EXISTS segments (path VARCHAR PRIMARY KEY, min_ts TIMESTAMP, max_ts TIMESTAMP, rows UBIGINT)".into(),
-        "CREATE TABLE IF NOT EXISTS r_ts (ts TIMESTAMP, app VARCHAR, bytes UBIGINT, wire UBIGINT, pkts UBIGINT, flows UBIGINT, exporter VARCHAR DEFAULT '', PRIMARY KEY (ts, app, exporter))".into(),
-        "CREATE TABLE IF NOT EXISTS r_host (ts TIMESTAMP, ip VARCHAR, role UTINYINT, internal BOOLEAN, bytes UBIGINT, wire UBIGINT, pkts UBIGINT, flows UBIGINT, exporter VARCHAR DEFAULT '', PRIMARY KEY (ts, ip, role, internal, exporter))".into(),
-        "CREATE TABLE IF NOT EXISTS r_dim (ts TIMESTAMP, dim VARCHAR, val VARCHAR, bytes UBIGINT, wire UBIGINT, pkts UBIGINT, flows UBIGINT, exporter VARCHAR DEFAULT '', PRIMARY KEY (ts, dim, val, exporter))".into(),
+        "CREATE TABLE IF NOT EXISTS r_ts (ts TIMESTAMP, app VARCHAR, bytes UBIGINT, wire UBIGINT, pkts UBIGINT, flows UBIGINT)".into(),
+        "CREATE TABLE IF NOT EXISTS r_host (ts TIMESTAMP, ip VARCHAR, role UTINYINT, internal BOOLEAN, bytes UBIGINT, wire UBIGINT, pkts UBIGINT, flows UBIGINT)".into(),
+        "CREATE TABLE IF NOT EXISTS r_dim (ts TIMESTAMP, dim VARCHAR, val VARCHAR, bytes UBIGINT, wire UBIGINT, pkts UBIGINT, flows UBIGINT)".into(),
         "CREATE TABLE IF NOT EXISTS meta (k VARCHAR PRIMARY KEY, v VARCHAR)".into(),
-        history::HISTORY_SCHEMA.into(),
     ]
 }
-
-pub type DiskSpaceFn = fn(&str) -> Option<(u64, u64)>;
 
 /// Options configure a Store.
 pub struct Options {
@@ -108,7 +98,6 @@ pub struct Options {
     pub stream_agent: String,
     pub stream_sub_agent: u32,
     pub now: fn() -> i64,
-    pub disk_space: DiskSpaceFn,
 }
 
 impl Default for Options {
@@ -124,7 +113,6 @@ impl Default for Options {
             stream_agent: String::new(),
             stream_sub_agent: 0,
             now: tm::now,
-            disk_space: guard::disk_space,
         }
     }
 }
@@ -136,20 +124,15 @@ pub(crate) struct Segment {
     pub max: i64,
 }
 
-/// What the write lock guards: the writing connection and the per-hour
-/// summary admissions.
+/// What the write lock guards: the writing connection.
 pub(crate) struct W {
     pub conn: Connection,
-    pub adm: HashMap<i64, summaries::HourAdmission>,
 }
 
 pub struct Store {
     pub(crate) opt: Options,
-    pub(crate) guard: Mutex<guard::GuardState>,
     pub(crate) db: Pool,
     pub(crate) w: Mutex<W>,
-    pub(crate) merged: bool,
-    pub(crate) folded: AtomicU64,
     pub(crate) seg_cache: RwLock<Vec<Segment>>,
     ds: Mutex<(i64, Option<std::time::Instant>)>, // data start, when read
     retention: RwLock<(String, i64)>,             // last error, last success
@@ -177,7 +160,6 @@ impl Counters {
 pub struct TSKey {
     pub ts: i64,
     pub app: String,
-    pub exporter: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HostKey {
@@ -185,14 +167,12 @@ pub struct HostKey {
     pub ip: String,
     pub role: u8,
     pub internal: bool,
-    pub exporter: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DimKey {
     pub ts: i64,
     pub dim: String,
     pub val: String,
-    pub exporter: String,
 }
 
 pub type TSMap = HashMap<TSKey, Counters>;
@@ -310,13 +290,10 @@ impl Store {
         let wconn = base.try_clone().map_err(err)?;
         init(&wconn)?;
         drop(base);
-        let mut s = Store {
+        let s = Store {
             opt,
-            guard: Mutex::new(guard::GuardState::default()),
             db: Pool::new(conns),
-            w: Mutex::new(W { conn: wconn, adm: HashMap::new() }),
-            merged: false,
-            folded: AtomicU64::new(0),
+            w: Mutex::new(W { conn: wconn }),
             seg_cache: RwLock::new(Vec::new()),
             ds: Mutex::new((0, None)),
             retention: RwLock::new((String::new(), 0)),
@@ -325,22 +302,6 @@ impl Store {
         for q in schema() {
             s.db.exec(&q, &[]).map_err(|e| format!("schema: {e}"))?;
         }
-        for table in ["r_ts", "r_host", "r_dim", "r_hour"] {
-            let r = s
-                .db
-                .one(
-                    "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'main' AND table_name = ? AND column_name = 'exporter'",
-                    &[Value::Text(table.into())],
-                )
-                .map_err(|e| format!("schema: {e}"))?;
-            if db::i64v(&r[0]) > 0 {
-                continue;
-            }
-            s.db.exec(&format!("ALTER TABLE {table} ADD COLUMN exporter VARCHAR DEFAULT ''"), &[]).map_err(|e| format!("schema: {e}"))?;
-            s.db.exec(&format!("UPDATE {table} SET exporter = '' WHERE exporter IS NULL"), &[]).map_err(|e| format!("schema: {e}"))?;
-        }
-        s.merged = s.migrate_summaries();
-        s.load_summary_guard();
         s.load_segments()?;
         s.retain((s.opt.now)())?;
         s.record_policy()?;
@@ -385,7 +346,7 @@ impl Store {
                 Value::UTinyInt(r.encap),
                 Value::UTinyInt(r.dir),
                 Value::Text(r.peer_cc.clone()),
-                Value::UInt(0),
+                Value::UInt(r.peer_asn),
                 Value::Text(r.peer_org.clone()),
                 Value::Text(r.segment.clone()),
                 Value::Text(r.threat.clone()),
@@ -401,19 +362,45 @@ impl Store {
         app.flush().map_err(err)
     }
 
-    /// AppendRollups writes one flush of rollup rows. Rows older than the
-    /// summary retention, or than the disk guard's summary cut, are
-    /// dropped; keys past the per-hour caps fold into the overflow bucket.
+    /// AppendRollups writes partial rollup rows; queries sum duplicates.
     pub fn append_rollups(&self, tsm: &TSMap, host: &HostMap, dim: &DimMap) -> R<()> {
-        let mut w = self.w.lock().unwrap();
-        let mut cut = (self.opt.now)() - self.opt.rollup_days * tm::DAY;
-        let g = self.summary_guard_cut();
-        if g > cut {
-            cut = g;
+        let w = self.w.lock().unwrap();
+        let cut = (self.opt.now)() - self.opt.rollup_days * tm::DAY;
+        let c = |x: &Counters| [Value::UBigInt(x.bytes), Value::UBigInt(x.wire), Value::UBigInt(x.pkts), Value::UBigInt(x.flows)];
+        {
+            let mut app = w.conn.appender("r_ts").map_err(err)?;
+            for (k, x) in tsm {
+                if k.ts < cut {
+                    continue;
+                }
+                let mut v = vec![ts(k.ts), Value::Text(k.app.clone())];
+                v.extend(c(x));
+                app.append_row(appender_params_from_iter(v)).map_err(err)?;
+            }
+            app.flush().map_err(err)?;
         }
-        let (ots, ohost, odim) = self.fold_rollups(&mut w, tsm, host, dim, cut)?;
-        self.evict_admission(&mut w);
-        self.write_rollups(&w.conn, &ots, &ohost, &odim)
+        {
+            let mut app = w.conn.appender("r_host").map_err(err)?;
+            for (k, x) in host {
+                if k.ts < cut {
+                    continue;
+                }
+                let mut v = vec![ts(k.ts), Value::Text(k.ip.clone()), Value::UTinyInt(k.role), Value::Boolean(k.internal)];
+                v.extend(c(x));
+                app.append_row(appender_params_from_iter(v)).map_err(err)?;
+            }
+            app.flush().map_err(err)?;
+        }
+        let mut app = w.conn.appender("r_dim").map_err(err)?;
+        for (k, x) in dim {
+            if k.ts < cut {
+                continue;
+            }
+            let mut v = vec![ts(k.ts), Value::Text(k.dim.clone()), Value::Text(k.val.clone())];
+            v.extend(c(x));
+            app.append_row(appender_params_from_iter(v)).map_err(err)?;
+        }
+        app.flush().map_err(err)
     }
 
     /// Seal moves every hot row older than the current hour (with a grace
@@ -546,20 +533,8 @@ impl Store {
             .map(|_| ())
     }
 
-    pub fn summary_folded(&self) -> u64 {
-        self.folded.load(Ordering::Relaxed)
-    }
-
     pub fn retention_days(&self) -> i64 {
         self.opt.raw_days
-    }
-
-    pub fn summary_days(&self) -> i64 {
-        if self.opt.rollup_days > 2 {
-            self.opt.rollup_days - 1
-        } else {
-            self.opt.rollup_days
-        }
     }
 
     pub fn dir(&self) -> &str {

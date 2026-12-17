@@ -163,45 +163,32 @@ pub fn serve(r: &Request) -> Response {
     serve_bytes(r, rel, file.unwrap())
 }
 
-fn dark_logo(b: &[u8]) -> Vec<u8> {
-    let trimmed = String::from_utf8_lossy(b);
-    let Some(i) = b.iter().position(|&c| c == b'>') else { return b.to_vec() };
-    if !trimmed.trim().starts_with("<svg") {
-        return b.to_vec();
-    }
-    let style = b"<style>image{filter:invert(1) hue-rotate(180deg)}</style>";
-    let mut out = Vec::with_capacity(b.len() + style.len());
-    out.extend_from_slice(&b[..=i]);
-    out.extend_from_slice(style);
-    out.extend_from_slice(&b[i + 1..]);
-    out
-}
-
-fn etag_matches(header: &str, etag: &str) -> bool {
-    header.split(',').any(|c| {
-        let c = c.trim();
-        let c = c.strip_prefix("W/").unwrap_or(c);
-        c == "*" || c == etag
-    })
-}
 
 impl Server {
     pub(super) fn logo(&self, r: &Request) -> Response {
         let q = r.query();
         let name = if q.get("wide") == "1" { "logo-wide.svg" } else { "logo.svg" };
-        let Some(b) = web::file(name) else { return Response::error(404, "404 page not found") };
-        let b = if q.get("dark") == "1" { dark_logo(b) } else { b.to_vec() };
-        use sha2::Digest;
-        let sum = sha2::Sha256::digest(&b);
-        let etag = format!("\"{}\"", crate::auth::hex(&sum));
         let mut resp = Response::new(200);
+        resp.set("Cache-Control", "no-cache");
         resp.set("X-Content-Type-Options", "nosniff");
         resp.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox");
-        resp.set("Cache-Control", "public, max-age=86400, must-revalidate");
-        resp.set("ETag", &etag);
-        if etag_matches(&r.header("If-None-Match"), &etag) {
-            resp.status = 304;
-            return resp;
+        let Some(b) = web::file(name) else {
+            let mut nf = Response::error(404, "404 page not found");
+            for k in ["Cache-Control", "X-Content-Type-Options", "Content-Security-Policy"] {
+                if let Some(v) = resp.get(k) {
+                    let v = v.to_string();
+                    nf.set(k, &v);
+                }
+            }
+            return nf;
+        };
+        let mut b = b.to_vec();
+        if q.get("dark") == "1" {
+            // the dark themes: light lettering
+            let from: &[u8] = b"fill=\"#1b2432\"";
+            if let Some(i) = b.windows(from.len()).position(|w| w == from) {
+                b.splice(i..i + from.len(), b"fill=\"#f2f2f7\"".iter().copied());
+            }
         }
         resp.set("Content-Type", "image/svg+xml");
         resp.body = b;
@@ -222,12 +209,4 @@ impl Server {
         api_error(404, "not_found")
     }
 
-    pub(super) fn openapi(&self, _r: &Request, _c: &Ctx) -> Response {
-        let mut resp = Response::new(200);
-        resp.set("Content-Type", "application/json; charset=utf-8");
-        resp.set("Cache-Control", "private, max-age=300");
-        resp.set("X-Content-Type-Options", "nosniff");
-        resp.body = web::OPENAPI.to_vec();
-        resp
-    }
 }

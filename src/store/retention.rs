@@ -7,11 +7,6 @@ use crate::tm;
 use duckdb::types::Value;
 use std::collections::{HashMap, HashSet};
 
-/// How long the flow records are kept, at most.
-pub const RECORD_DAYS: i64 = 2;
-/// The longest the summaries can be kept.
-pub const DETAIL_DAYS: i64 = 8;
-
 const RETENTION_POLICY_KEY: &str = "flow_retention_policy";
 const STREAM_AGENT_KEY: &str = "flow_stream_agent";
 const STREAM_SUB_AGENT_KEY: &str = "flow_stream_subagent";
@@ -19,26 +14,6 @@ const STREAM_SUB_AGENT_KEY: &str = "flow_stream_subagent";
 impl Store {
     fn policy(&self) -> String {
         format!("rolling-v1:raw={}:rollup={}", self.opt.raw_days, self.opt.rollup_days)
-    }
-
-    fn lengthens(&self, recorded: &str) -> bool {
-        let rest = match recorded.strip_prefix("rolling-v1:raw=") {
-            Some(r) => r,
-            None => return false,
-        };
-        let (raw, roll) = match rest.split_once(":rollup=") {
-            Some(v) => v,
-            None => return false,
-        };
-        let raw: i64 = match go_scan_int(raw) {
-            Some(v) => v,
-            None => return false,
-        };
-        let roll: i64 = match go_scan_int(roll) {
-            Some(v) => v,
-            None => return false,
-        };
-        raw > 0 && roll > 0 && raw <= self.opt.raw_days && roll <= self.opt.rollup_days
     }
 
     pub(crate) fn authorize_open(&self, existed: bool) -> R<()> {
@@ -59,7 +34,7 @@ impl Store {
                     return Err("single-stream identity does not match this database; use a new data directory for a different agent or subagent (existing history was not changed)".into());
                 }
             } else {
-                for table in ["hot", "segments", "r_ts", "r_host", "r_dim", "r_hour"] {
+                for table in ["hot", "segments", "r_ts", "r_host", "r_dim"] {
                     if !tables.contains(table) {
                         continue;
                     }
@@ -71,11 +46,8 @@ impl Store {
             }
         }
         let old = meta.get(RETENTION_POLICY_KEY).cloned().unwrap_or_default();
-        if existed && old != self.policy() && !self.lengthens(&old) && !self.opt.accept_retention_change {
-            return Err(format!(
-                "existing database has not accepted the rolling {}-day flow retention policy; restart with -accept-48h-retention (the flag keeps its name) to permanently delete flow records older than {} days and flow aggregates older than {} days (not accounts, configuration, or unrelated legacy business data); back up the data directory first",
-                self.opt.raw_days, self.opt.raw_days, self.opt.rollup_days
-            ));
+        if existed && old != self.policy() && !self.opt.accept_retention_change {
+            return Err("existing database has not accepted the rolling 48-hour flow retention policy; restart with -accept-48h-retention to permanently delete flow records and flow aggregates older than 48 hours (not accounts, configuration, or unrelated legacy business data); back up the data directory first".into());
         }
         Ok(())
     }
@@ -105,8 +77,8 @@ impl Store {
 
     /// Retain deletes what is past its time, rewriting mixed Parquet files.
     pub fn retain(&self, now: i64) -> R<()> {
-        let mut w = self.w.lock().unwrap();
-        let res = self.retain_locked(&mut w, now);
+        let w = self.w.lock().unwrap();
+        let res = self.retain_locked(&w, now);
         let mut r = self.retention.write().unwrap();
         match &res {
             Err(e) => r.0 = e.clone(),
@@ -118,11 +90,9 @@ impl Store {
         res
     }
 
-    fn retain_locked(&self, w: &mut super::W, now: i64) -> R<()> {
-        let mut raw_cut = now - self.opt.raw_days * tm::DAY;
+    fn retain_locked(&self, w: &super::W, now: i64) -> R<()> {
+        let raw_cut = now - self.opt.raw_days * tm::DAY;
         let roll_cut = now - self.opt.rollup_days * tm::DAY;
-        self.log_history(&w.conn, now, roll_cut);
-        raw_cut = self.guard_cut(&w.conn, now, raw_cut);
         let conn = &w.conn;
         let rows = conn.rows("SELECT path,min_ts,max_ts FROM segments WHERE min_ts < ?", &[ts(raw_cut)])?;
         let segs: Vec<Segment> = rows
@@ -159,31 +129,8 @@ impl Store {
         });
         let _ = self.load_segments();
         r?;
-        self.prune_unsummarised(conn, tm::ZERO).map_err(|e| format!("retain: {e}"))?;
         conn.exec("CHECKPOINT", &[]).map_err(|e| format!("retain: checkpoint: {e}"))?;
-        let cut = self.cut_summaries(conn, now).map_err(|e| format!("retain: summaries: {e}"))?;
-        self.evict_admission(w);
-        if cut {
-            w.conn.exec("CHECKPOINT", &[]).map_err(|e| format!("retain: checkpoint: {e}"))?;
-        }
         self.reset_data_start();
         Ok(())
     }
-}
-
-/// fmt.Sscanf's %d on the start of s, as far as the digits go.
-fn go_scan_int(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    let mut i = 0;
-    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
-        i += 1;
-    }
-    let st = i;
-    while i < b.len() && b[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == st {
-        return None;
-    }
-    s[..i].parse().ok()
 }

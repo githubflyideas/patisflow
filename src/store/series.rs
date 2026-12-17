@@ -1,7 +1,7 @@
 //! A measure over time split by a dimension.
 
 use super::db::{self, ts, Q, R};
-use super::query::{bucket_count, bucket_index, bucket_secs, settled_to, step_for, unsettled_mark, Query, Series};
+use super::query::{bucket_count, bucket_index, bucket_secs, data_from_mark, settled_to, step_for, unsettled_mark, Query, Series};
 use super::Store;
 use crate::tm;
 use std::collections::HashMap;
@@ -86,6 +86,7 @@ impl Store {
         let mut se = Series { step: step / tm::SEC, names: names.clone(), distinct, ..Default::default() };
         se.settled_to = unsettled_mark(settled, q.to);
         let data_from = self.data_start();
+        se.data_from = data_from_mark(start, data_from);
         se.totals = names.iter().map(|nm| tot[nm]).collect();
         se.times = Vec::with_capacity(n.max(0) as usize);
         for i in 0..n {
@@ -93,7 +94,6 @@ impl Store {
         }
         let nn = n.max(0) as usize;
         let mut vals = vec![vec![0.0f64; nn]; names.len()];
-        let mut present = vec![false; nn];
         let f = if measure == "pkts" { 1.0 } else { 8.0 };
         for (t, kk, v) in pts {
             let ti = bucket_index(t, start, step);
@@ -101,9 +101,8 @@ impl Store {
                 continue;
             }
             vals[idx[&kk]][ti as usize] += v * f / bucket_secs(start, ti, step, q.to, data_from);
-            present[ti as usize] = true;
         }
-        self.finish_values(&mut se, q, start, step, rollup, vals, present)?;
+        se.values = vals;
         Ok(se)
     }
 }
