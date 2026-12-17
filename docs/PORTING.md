@@ -1,6 +1,6 @@
 # Porting notes (Go v1.3.6 -> Rust)
 
-This branch holds the Rust build to Go **v1.3.6** (aabe6df), the last release with only the rolling 48-hour store. Anything visible through the API, the pages, the command line, the log or the data directory follows 1.3.6 as released, including its rough edges. The earlier port of Go main (1.5.15) stays on the `main` branch.
+This branch holds the Rust build to Go **v1.3.6** (aabe6df), the last release with only the rolling 48-hour store. Anything visible through the API, the pages, the command line, the log or the data directory follows 1.3.6 as released, including its rough edges. The earlier port of Go main (1.5.15) stays on the `go-main` branch. This build is published as Patiflow and is frozen: no further updates.
 
 Not in this build because they came after 1.3.6 (Go CHANGELOG 1.3.7 to 1.5.16): the one-device lock and `POST /api/cleanup/device`; `/api/v1/...`, `/api/openapi.json` and the API token files; History (`/api/history`, `-retention-days` 3 to 7, the r_hour table and hourly summaries); the disk guard; partial-period marking and null minutes; several web addresses in `-addr` and the numbered address prompt; the sFlow address prompt; `agent_address` in sources; empty lists as `[]`; the logo's ETag and dark filter; and the fixes that came with them, such as purge gates that stop a deleted device's in-flight data from landing.
 
@@ -41,5 +41,5 @@ Verify status (vyos-sflow-verify `--target 1.3.6`, release build, reference Go v
 Release build (scripts/release.sh)
 - Static binary: `RUSTFLAGS="-C target-feature=+crt-static"` on x86_64-unknown-linux-gnu links glibc and libstdc++ in, like the Go release's `-static`. A dynamic build needed GLIBC_2.38, newer than Debian 12 / VyOS (2.36).
 - Reverse DNS is a pure resolver (src/dnsptr.rs: /etc/hosts, then PTR to the resolv.conf servers, TCP on truncation), as Go's netgo build does, so nothing needs NSS at run time.
-- Artifacts match the Go CI's: `vyos-sflow-VERSION-linux-amd64/` (binary, packaging/, docs/), the .tar.gz owned by 0/0, the .run self-installer, SHA256SUMS. packaging/ and scripts/build-self-installer.sh are the Go repo's, unchanged.
-- README, LICENSE and notices are copied when the repository has them; it has none yet (licence for the public release not decided).
+- Artifacts match the Go CI's, under the Patiflow name: `patiflow-VERSION-linux-amd64/` (binary, packaging/, docs/), the .tar.gz owned by 0/0, the .run self-installer, the CycloneDX SBOM, SHA256SUMS. packaging/ and scripts/build-self-installer.sh are the Go repo's with the names changed to patiflow (binary, /config/patiflow, the patiflow user and patiflow.service). The `VYOS_SFLOW_*` environment variables and the `vyso_sflow_data` folder keep their Go names, so settings and data move between the two and vyos-sflow-verify runs unchanged.
+- README.md, LICENSE (AGPL-3.0-only), NOTICE, TRADEMARKS.md and THIRD_PARTY_NOTICES.md go into the archive. THIRD_PARTY_NOTICES.md is generated from `cargo metadata`; regenerate it if dependencies change.

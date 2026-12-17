@@ -1,6 +1,6 @@
 # Optional installation and configuration
 
-Start with the README's direct-execution steps. `./vyos-sflow serve` creates `./vyso_sflow_data` in the current directory. Run from the same directory to keep accounts and history. The interactive Web address prompt accepts a private local address, `0.0.0.0` (or `::`) for all interfaces, or Enter for loopback only (`127.0.0.1`); it does not change the sFlow listener. Without a terminal there is no prompt and the Web UI listens on `127.0.0.1:8066`.
+Start with the README's direct-execution steps. `./patiflow serve` creates `./vyso_sflow_data` in the current directory. Run from the same directory to keep accounts and history. The interactive Web address prompt accepts a private local address, `0.0.0.0` (or `::`) for all interfaces, or Enter for loopback only (`127.0.0.1`); it does not change the sFlow listener. Without a terminal there is no prompt and the Web UI listens on `127.0.0.1:8066`.
 
 **Compatibility:** up to 1.2.5, Enter and noninteractive starts bound the Web UI to all interfaces (`0.0.0.0:8066`). Scripts or wrappers that relied on that must now pass `-addr 0.0.0.0:8066` (or a private IP) or set `VYOS_SFLOW_ADDR`. Installed services are unaffected: their `service.env` sets `VYOS_SFLOW_ADDR` explicitly. The sFlow default `0.0.0.0:6343` is unchanged.
 
@@ -9,52 +9,38 @@ Start with the README's direct-execution steps. `./vyos-sflow serve` creates `./
 Use the optional offline installer on Linux amd64 with systemd, Bash, curl, administrator access and standard file/account utilities:
 
 ```sh
-curl -fLO https://github.com/githubflyideas/vyos-sflow/releases/download/v1.3.6/vyos-sflow-1.3.6-linux-amd64.run &&
-curl -fLO https://github.com/githubflyideas/vyos-sflow/releases/download/v1.3.6/SHA256SUMS &&
+curl -fLO https://github.com/githubflyideas/patiflow/releases/latest/download/patiflow-1.3.6-linux-amd64.run &&
+curl -fLO https://github.com/githubflyideas/patiflow/releases/latest/download/SHA256SUMS &&
 sha256sum --ignore-missing -c SHA256SUMS &&
-sudo bash vyos-sflow-1.3.6-linux-amd64.run
+sudo bash patiflow-1.3.6-linux-amd64.run
 ```
 
 Confirm with `y`. The installer enables the service and checks readiness. It does not configure native sampling or firewall rules. On a separate Linux host, configure the router to send sFlow to that host's address, UDP `6343`.
 
 The simple wizard refuses nonempty existing data directories or custom configuration. It never resets accounts or clears history. Review an existing installation and back it up before upgrading.
 
-## Run with Docker
-
-The official container image at `ghcr.io/githubflyideas/vyos-sflow` runs the collector with the Web UI on `0.0.0.0:8066` and sFlow on UDP `6343` inside the container:
-
-```sh
-docker run -d --name vyos-sflow \
-  -p 8066:8066 -p 6343:6343/udp \
-  -v vyos-sflow-data:/data \
-  -e VYOS_SFLOW_PASSWORD='choose-a-password' \
-  ghcr.io/githubflyideas/vyos-sflow:1.3.6
-```
-
-The named volume holds the data directory (`/data` in the container): accounts and the embedded DuckDB history. There is no separate database server to install or run. `VYOS_SFLOW_PASSWORD` sets the initial `admin` password on a fresh volume only and needs at least 12 characters; existing volumes keep their accounts. Point any sFlow exporter at the host's UDP 6343. The other `VYOS_SFLOW_*` variables work as container environment variables, and flags appended after the image name override the built-in `serve` defaults.
-
 ## Paths and settings
 
 | Mode | Data directory |
 | --- | --- |
 | Direct execution | `./vyso_sflow_data` relative to the launch directory |
-| Installed service | `/config/vyos-sflow/data` |
+| Installed service | `/config/patiflow/data` |
 
 For direct use, override paths/listeners with `-data`, `-addr` and `-listen`. Explicit options suppress the Web address prompt; noninteractive startup never waits for input.
 
-For the installed service, edit `/config/vyos-sflow/service.env`:
+For the installed service, edit `/config/patiflow/service.env`:
 
 ```ini
 VYOS_SFLOW_ADDR=0.0.0.0:8066
 VYOS_SFLOW_LISTEN=0.0.0.0:6343
-VYOS_SFLOW_DATA=/config/vyos-sflow/data
+VYOS_SFLOW_DATA=/config/patiflow/data
 VYOS_SFLOW_DB_THREADS=1
 ```
 
 This is a systemd EnvironmentFile, not a shell script. Restart after editing:
 
 ```sh
-sudo systemctl restart vyos-sflow.service
+sudo systemctl restart patiflow.service
 ```
 
 ## Private access and TLS
@@ -78,10 +64,10 @@ Stop the process/service before backing up the complete data directory and servi
 For an existing installation, extract the new complete tar package and run from its directory:
 
 ```sh
-sudo systemctl stop vyos-sflow.service
+sudo systemctl stop patiflow.service
 # Back up the actual data directory and service.env before proceeding.
-sudo bash packaging/install.sh --binary ./vyos-sflow
-sudo systemctl start vyos-sflow.service
+sudo bash packaging/install.sh --binary ./patiflow
+sudo systemctl start patiflow.service
 ```
 
 Existing accounts and configuration remain intact. Legacy sender-selection environment variables are ignored; restrict network access using listener addresses and firewall policy. Historical stream metadata is retained, not rewritten to label old records as new data.
@@ -94,16 +80,16 @@ Since 1.2.10 the password file records who the administrator is. Going back to 1
 
 ## Resources and troubleshooting
 
-The installed service runs as the unprivileged `vyos-sflow` account. Initial systemd limits are `MemoryHigh=768M` and `MemoryMax=1G`, not measured memory requirements or throughput guarantees. Leave resources for routing and monitor disk use.
+The installed service runs as the unprivileged `patiflow` account. Initial systemd limits are `MemoryHigh=768M` and `MemoryMax=1G`, not measured memory requirements or throughput guarantees. Leave resources for routing and monitor disk use.
 
 ```sh
-sudo systemctl status vyos-sflow.service
-sudo journalctl -u vyos-sflow.service -n 50 --no-pager
+sudo systemctl status patiflow.service
+sudo journalctl -u patiflow.service -n 50 --no-pager
 curl --fail http://127.0.0.1:8066/healthz
 ```
 
 Adapt the health URL for custom listeners/HTTPS. Healthy HTTP does not prove samples are arriving: check Sources, exporter destination and firewall rules. For direct execution, read the terminal output.
 
-Uninstall with `sudo bash /config/vyos-sflow/packaging/uninstall.sh`. Data, accounts and configuration are retained; native sampling and firewall settings are unchanged.
+Uninstall with `sudo bash /config/patiflow/packaging/uninstall.sh`. Data, accounts and configuration are retained; native sampling and firewall settings are unchanged.
 
 See [service management](SERVICE-LIFECYCLE.md) and [compatibility](VALIDATION.md).

@@ -36,14 +36,14 @@ use std::time::Duration;
 pub const VERSION: &str = "1.3.6";
 pub const COMMIT: &str = "unknown";
 
-const USAGE: &str = "vyos-sflow — Linux sFlow analytics with embedded DuckDB
+const USAGE: &str = "patiflow — Linux sFlow analytics with embedded DuckDB
 Usage:
-  vyos-sflow [serve] [flags]   receive sFlow and serve local analytics
-  vyos-sflow passwd [flags]    set a persisted account password
-  vyos-sflow version
+  patiflow [serve] [flags]   receive sFlow and serve local analytics
+  patiflow passwd [flags]    set a persisted account password
+  patiflow version
 
 Only sFlow v5 is accepted. NetFlow/IPFIX, packet capture and PCAP import are not included.
-Use \"vyos-sflow serve -h\" for options. See packaging/ and docs/VYOS.md for installation.
+Use \"patiflow serve -h\" for options. See packaging/ and docs/VYOS.md for installation.
 
 Powered by githubflyideas/traffic66
 ";
@@ -62,7 +62,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Err(e) = run(args) {
         if e != goflag::ERR_HELP {
-            logf!("vyos-sflow: {}", e);
+            logf!("patiflow: {}", e);
             std::process::exit(1);
         }
     }
@@ -81,7 +81,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
     }
     match command.as_str() {
         "version" => {
-            println!("vyos-sflow {} ({})", VERSION, COMMIT);
+            println!("patiflow {} ({})", VERSION, COMMIT);
             Ok(())
         }
         "help" => {
@@ -91,7 +91,7 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
         "serve" => serve(&args),
         "tui" => Err("the terminal UI is not part of this build".into()),
         "passwd" => passwd(&args),
-        _ => Err(format!("unknown command {}; use 'vyos-sflow help'", goquote::q(&command))),
+        _ => Err(format!("unknown command {}; use 'patiflow help'", goquote::q(&command))),
     }
 }
 
@@ -161,7 +161,7 @@ fn loopback_only(addr: &str) -> bool {
 }
 
 fn log_startup(scheme: &str, addr: &str, listen: &str, data: &str) {
-    logf!("vyos-sflow {}: {}://{}; sFlow UDP {}; data {}", VERSION, scheme, addr, listen, data);
+    logf!("patiflow {}: {}://{}; sFlow UDP {}; data {}", VERSION, scheme, addr, listen, data);
     logf!("Security notice: bind HTTP and sFlow to a private/internal interface and restrict access with firewall rules. TLS is optional; configure -tls-cert and -tls-key to encrypt web access. No routes or firewall rules are changed automatically.");
     if scheme == "http" {
         logf!("Security notice: HTTP traffic is unencrypted, including credentials; avoid untrusted networks.");

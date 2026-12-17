@@ -3,11 +3,11 @@
 set -euo pipefail
 umask 077
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-fail() { printf 'vyos-sflow: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'patiflow: %s\n' "$*" >&2; exit 1; }
 (($# == 0)) || fail 'This wizard takes no arguments; use install.sh for advanced installation'
 printf '%s\n' \
-    'vyos-sflow 1.3.6 offline installation' \
-    'Install in /config/vyos-sflow and enable/start its systemd service.' \
+    'patiflow 1.3.6 offline installation' \
+    'Install in /config/patiflow and enable/start its systemd service.' \
     'Existing configuration, data and accounts are retained; passwords are never reset.' \
     'New installs: Web 0.0.0.0:8066; sFlow UDP 0.0.0.0:6343 (all interfaces).' \
     'Native sFlow, firewall rules and VyOS boot hooks will NOT be changed.' \
@@ -22,7 +22,7 @@ case $answer in y|Y|yes|YES) ;; *) printf 'Cancelled; nothing installed.\n'; exi
 for cmd in systemctl curl cmp cat grep getent groupadd useradd id cut chown chmod install mv mktemp mkdir rm dirname sleep; do
     command -v "$cmd" >/dev/null || fail "Missing dependency: $cmd. Install it using your OS package manager, then retry."
 done
-base=/config/vyos-sflow
+base=/config/patiflow
 # Deliberately do not interpret EnvironmentFile syntax or execute its contents.
 # Exact default comparison is conservative: even harmless edits use advanced mode.
 # Frozen 0.1.0 template: compare trusted literal bytes, never parse user input.
@@ -31,7 +31,7 @@ legacy_defaults() {
 # systemd EnvironmentFile syntax, NOT a shell script. Never source this file.
 VYOS_SFLOW_ADDR=127.0.0.1:8066
 VYOS_SFLOW_LISTEN=127.0.0.1:6343
-VYOS_SFLOW_DATA=/config/vyos-sflow/data
+VYOS_SFLOW_DATA=/config/patiflow/data
 VYOS_SFLOW_RETENTION_DAYS=7
 VYOS_SFLOW_MEMORY_FRACTION=0.05
 VYOS_SFLOW_DB_THREADS=1
@@ -57,9 +57,9 @@ if [[ -e $base/service.env || -L $base/service.env ]]; then
         fail 'Custom service.env detected; nothing changed. Use the advanced tar.gz + packaging/install.sh path and verify your own listen address/data layout.'
     fi
 fi
-[[ ! -e $base/systemd-override.conf && ! -L $base/systemd-override.conf && ! -e /etc/systemd/system/vyos-sflow.service.d && ! -L /etc/systemd/system/vyos-sflow.service.d ]] || fail 'Custom service override detected; use the advanced install path; nothing changed'
+[[ ! -e $base/systemd-override.conf && ! -L $base/systemd-override.conf && ! -e /etc/systemd/system/patiflow.service.d && ! -L /etc/systemd/system/patiflow.service.d ]] || fail 'Custom service override detected; use the advanced install path; nothing changed'
 existing=false
-[[ ! -e $base/data && ! -e $base/service.env && ! -e $base/bin/vyos-sflow ]] || existing=true
+[[ ! -e $base/data && ! -e $base/service.env && ! -e $base/bin/patiflow ]] || existing=true
 printf '%s\n' 'sFlow is accepted from all senders; restrict UDP access with a firewall.' 'The latest rolling 48 hours of flow history are retained.'
 candidate=$(mktemp)
 trap 'rm -f -- "$candidate"' EXIT
@@ -69,18 +69,18 @@ if "$legacy"; then
 else
     cat "$here/service.env.example" > "$candidate"
 fi
-bash "$here/install.sh" --binary "$here/../vyos-sflow" --environment "$candidate"
-systemctl start vyos-sflow.service || fail 'Service start failed. Inspect: sudo journalctl -u vyos-sflow.service -n 80 --no-pager'
+bash "$here/install.sh" --binary "$here/../patiflow" --environment "$candidate"
+systemctl start patiflow.service || fail 'Service start failed. Inspect: sudo journalctl -u patiflow.service -n 80 --no-pager'
 healthy=false
 for ((attempt=0; attempt<30; attempt++)); do
-    if systemctl is-active --quiet vyos-sflow.service && \
+    if systemctl is-active --quiet patiflow.service && \
         body=$(curl --disable --noproxy '*' --proto '=http' --fail --silent --show-error --connect-timeout 1 --max-time 2 http://127.0.0.1:8066/healthz 2>/dev/null) && \
         printf '%s\n' "$body" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"[[:space:]]*[,}]'; then
         healthy=true; break
     fi
     sleep 1
 done
-"$healthy" || fail 'Health check failed; installation is NOT verified. Data retained. Inspect: sudo systemctl status vyos-sflow.service; sudo journalctl -u vyos-sflow.service -n 80 --no-pager'
+"$healthy" || fail 'Health check failed; installation is NOT verified. Data retained. Inspect: sudo systemctl status patiflow.service; sudo journalctl -u patiflow.service -n 80 --no-pager'
 printf '\nService active; loopback /healthz verified.\n'
 if "$existing"; then
     printf 'Existing installation/data detected: accounts preserved, password not reset. Use your existing credentials.\n'

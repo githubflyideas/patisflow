@@ -1,4 +1,4 @@
-# vyos-sflow operator manual
+# Patiflow operator manual
 
 ## First use
 
@@ -17,13 +17,9 @@ Select a time range from 15 minutes to 48 hours. The default is one hour. Traffi
 
 The default UDP listener is `0.0.0.0:6343`. Configure the exporter to send sFlow v5 to this machine; on the same VyOS router use `127.0.0.1:6343`. No sender-IP or sub-agent setup is required. Header identities remain available for diagnostics and do not authenticate senders. Restrict UDP access to trusted devices.
 
-## Temporary terminal view
+## Terminal view
 
-Run `./vyos-sflow tui` over SSH for a one-command session. It looks for a running service first: the address a service writes into its data directory at start (`./vyso_sflow_data`, or `VYOS_SFLOW_DATA`) when that address answers, else `127.0.0.1:8066`. Options `-data` or `-url` always connect to an existing service on this machine, with the token the service keeps in its data directory; the terminal view does not sign in from other machines (use the web page there). If no local service is running, it starts a temporary collector, stores session data in a private temporary directory and connects the TUI through a loopback-only API. It still receives sFlow on UDP `0.0.0.0:6343`; configure sampling as described in the README and restrict UDP access to trusted devices.
-
-Press `q` or `Ctrl+C` to exit. The session's collector stops and its temporary data is removed; this does not clear existing persistent history or accounts. If TUI connected to an already running service, that service continues running after you quit. For an explicit service address and account, use `./vyos-sflow tui -url http://ROUTER_IP:8066 -user admin`. Existing account restrictions still apply.
-
-Use `serve` or an installed service for continuous collection and rolling 48-hour history between viewing sessions.
+Patiflow has no terminal view. Use the web page, through an SSH tunnel if the Web UI listens on `127.0.0.1` only.
 
 ## Clear history
 
@@ -31,14 +27,14 @@ Administrators can clear all historical flow records and summaries through the c
 
 ## Data and accounts
 
-For the README foreground command, history and accounts are in `./vyso_sflow_data` relative to the directory where you launch the process. Keep that directory when restarting or replacing the executable. An installed service uses `/config/vyos-sflow/data` by default. History expires automatically after 48 hours; the service removes what has expired once an hour. Stop the service before backing up the entire directory, including account files and Parquet data. Keep backups private.
+For the README foreground command, history and accounts are in `./vyso_sflow_data` relative to the directory where you launch the process. Keep that directory when restarting or replacing the executable. An installed service uses `/config/patiflow/data` by default. History expires automatically after 48 hours; the service removes what has expired once an hour. Stop the service before backing up the entire directory, including account files and Parquet data. Keep backups private.
 
 ## Audit trail
 
 Signing in and out, failed sign-ins and lock-outs (five failures from one address lock it out for a minute), password changes and resets, accounts created and deleted, and deleted data each write one line to the service log, starting with `audit:` and naming the account it concerns, who did it (`by`, `local` for the terminal view on this machine) and the address it came from. Passwords never appear in it. For an installed service:
 
 ```sh
-sudo journalctl -u vyos-sflow.service --no-pager | grep audit:
+sudo journalctl -u patiflow.service --no-pager | grep audit:
 ```
 
 The journal keeps these lines as long as the system's journal settings keep its logs; keep them longer by forwarding the journal to your log server.
@@ -50,8 +46,8 @@ The installer refuses nonempty existing data directories. Follow the installatio
 Healthy HTTP alone does not prove samples are arriving. Check Sources, exporter destination and firewall rules when charts remain empty. For direct execution, inspect output in the running terminal. For an installed service, check status and logs:
 
 ```sh
-sudo systemctl status vyos-sflow.service
-sudo journalctl -u vyos-sflow.service -n 50 --no-pager
+sudo systemctl status patiflow.service
+sudo journalctl -u patiflow.service -n 50 --no-pager
 ```
 
 For direct execution the Web UI listens on `127.0.0.1:8066` unless an address is chosen at the prompt or with `-addr`; the sFlow UDP listener uses all interfaces. The installed service uses the addresses in its `service.env` (all interfaces in the shipped template). Restrict management access to a private network; HTTP is unencrypted and TLS is optional. Over TLS the dashboard asks browsers to keep using HTTPS for a year (HSTS); a browser ignores that while it has not accepted the certificate. See the installation guide for configuration and the validation document for compatibility limits.

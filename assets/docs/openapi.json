@@ -1,7 +1,7 @@
 {
  "openapi": "3.1.0",
  "info": {
-  "title": "vyos-sflow API",
+  "title": "Patiflow API",
   "version": "internal",
   "description": "Internal: the routes the web page and the terminal view use. It is not a supported public interface and may change in any release; it is kept here so a test can hold it equal to the route table. Request and response fields are snake_case. Errors are {\"error\": code, \"message\": text}: the code is stable and listed below, the text is for people. A wrong method is answered 405 with an Allow header."
  },
